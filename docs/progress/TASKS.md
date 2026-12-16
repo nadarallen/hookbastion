@@ -8,7 +8,7 @@ _Owner: coordinator. Read this first in every session. Detail goes in linked fil
 - **Last verified state:** scaffold commit `6468fed`; planning docs written by the architect 2026-12-16, not yet committed.
 - **Next action:** coordinator commits the planning docs, gets the user's answers to D1–D3, then briefs Antigravity with **M0 only** (`docs/plans/IMPLEMENTATION_PLAN.md`): "STOP after M0, do not start M1, do not push."
 - **Blockers:**
-  1. **.NET SDK is NOT installed** on this machine (`which dotnet` → not found, 2026-12-16). Installing .NET 10 SDK 10.0.405+ needs the user's approval (plan D1).
+  1. RESOLVED: .NET 10 SDK 10.0.405 installed user-locally in ~/.dotnet (user approved D1, 2026-12-16).
   2. Build order (plan D2): default is after sarifdesk's M2 exit gate; the critique ranks hookbastion optional and behind the earlier projects.
   3. ADR 0001 is Proposed; needs the user's approval (plan D3).
 

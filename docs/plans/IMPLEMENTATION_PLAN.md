@@ -72,7 +72,7 @@ Estimated effort: M0 1.5 days, M1 3 days, M2 3 days, M3 3.5 days, M4 2.5 days â‰
 - Tests: `Problem_HasTypeUriAndTraceId`; `UnhandledException_Production_NoStackTrace`; `ApiResponse_HasNoStoreAndNosniff`; `Telemetry_DoesNotListenToSystemNetHttp` (assert the configured tracer sources exclude `System.Net.Http`); `ServerHeader_IsAbsent`.
 - Acceptance: `A-NET`.
 
-### [ ] M0-03 GitHub Actions CI, licence, README stub, env example
+### [x] M0-03 GitHub Actions CI, licence, README stub, env example
 - Requirements: NFR-002, NFR-003, NFR-007, SEC-012, SEC-013.
 - Files: `.github/workflows/ci.yml`, `LICENSE`, `README.md`, `.env.example`, `.dockerignore`.
 - Behaviour: same CI shape as sarifdesk's M0-03 (checkout, setup-dotnet from `global.json`, restore, format verify, build `-warnaserror`, test with coverage, vulnerable-package check, `permissions: contents: read`, no secrets, no deploy). MIT `LICENSE` (year 2026, holder = `git config user.name`; ask if unset). README stub. `.env.example`: `POSTGRES_PASSWORD=`, `ConnectionStrings__HookBastion=` empty.

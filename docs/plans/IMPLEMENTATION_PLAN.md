@@ -58,7 +58,7 @@ Estimated effort: M0 1.5 days, M1 3 days, M2 3 days, M3 3.5 days, M4 2.5 days �
 
 # M0: Skeleton, host baseline, CI
 
-### [ ] M0-01 Solution skeleton and build settings
+### [x] M0-01 Solution skeleton and build settings
 - Requirements: NFR-001, NFR-002.
 - Files: `global.json`, `Directory.Build.props`, `Directory.Packages.props`, `.editorconfig`, `HookBastion.slnx`, `.config/dotnet-tools.json`, `src/HookBastion.Core/*.csproj`, `src/HookBastion.Data/*.csproj`, `src/HookBastion.Web/*.csproj`, `src/HookBastion.Web/Program.cs`, `samples/HookBastion.DemoReceiver/*.csproj` + `Program.cs` (hello endpoint only), `tests/HookBastion.Core.Tests/*`, `tests/HookBastion.Web.Tests/*`.
 - Behaviour: same build settings as described in ARCHITECTURE §2/§3 (`net10.0`, nullable, `AnalysisLevel latest-recommended`, `EnforceCodeStyleInBuild`, central package management, `InvariantGlobalization`); `Program.cs` maps `/health/live` and ends with `public partial class Program;`.

@@ -4,13 +4,13 @@ _Owner: coordinator. Read this first in every session. Detail goes in linked fil
 
 ## Handoff
 - **Goal right now:** Start M0 (solution skeleton, host baseline, CI) through Google Antigravity once the blockers below are cleared.
-- **State:** **planning complete, no code yet** (2026-12-16). Brief, requirements, architecture (incl. the binding SSRF design), API contracts, ADR 0001 (Proposed) and the M0–M4 plan are written. Nothing built or run.
+- **State:** **planning complete, no code yet** (2026-12-16). Brief, requirements, architecture (incl. the binding SSRF design), API contracts, ADR 0001 and the M0–M4 plan are written. Nothing built or run.
 - **Last verified state:** scaffold commit `6468fed`; planning docs written by the architect 2026-12-16, not yet committed.
 - **Next action:** coordinator commits the planning docs, gets the user's answers to D1–D3, then briefs Antigravity with **M0 only** (`docs/plans/IMPLEMENTATION_PLAN.md`): "STOP after M0, do not start M1, do not push."
 - **Blockers:**
   1. RESOLVED: .NET 10 SDK 10.0.405 installed user-locally in ~/.dotnet (user approved D1, 2026-12-16).
-  2. Build order (plan D2): default is after sarifdesk's M2 exit gate; the critique ranks hookbastion optional and behind the earlier projects.
-  3. ADR 0001 is Proposed; needs the user's approval (plan D3).
+  2. RESOLVED: the user asked for M0 now (2026-12-24), ahead of the D2 default order.
+  3. RESOLVED: ADR 0001 accepted by the user 2026-12-24 (plan D3).
 
 ## Open decisions
 See `docs/plans/IMPLEMENTATION_PLAN.md` → Open decisions (D1 SDK install, D2 build order, D3 ADR 0001).
@@ -20,9 +20,9 @@ See `docs/plans/IMPLEMENTATION_PLAN.md` → Open decisions (D1 SDK install, D2 b
 |---|---|---|---|---|---|
 | T-001 | Requirements and brief | architect (for coordinator) | docs/REQUIREMENTS.md, docs/PROJECT_BRIEF.md | done | uncommitted |
 | T-002 | Research the stack options | researcher → critic | job repo `docs/research/mobile-dotnet-project-ideas*.md` | done | 2026-12-16 |
-| T-003 | Architecture, contracts, ADR 0001, plan, AGENTS.md | architect | docs/ARCHITECTURE.md, docs/API_CONTRACTS.md, docs/decisions/, docs/plans/, AGENTS.md | done (ADR Proposed) | uncommitted |
-| T-004 | User approvals D1–D3 | user | — | pending user approval | — |
-| M0 | Skeleton, host baseline, CI (M0-01..03) | implementation (Antigravity) | per plan | blocked (T-004) | — |
+| T-003 | Architecture, contracts, ADR 0001, plan, AGENTS.md | architect | docs/ARCHITECTURE.md, docs/API_CONTRACTS.md, docs/decisions/, docs/plans/, AGENTS.md | done (ADR Accepted) | uncommitted |
+| T-004 | User approvals D1–D3 | user | — | done | 2026-12-24 |
+| M0 | Skeleton, host baseline, CI (M0-01..03) | implementation (Antigravity) | per plan | in progress | t3/hookbastion-m0 |
 | M1 | Core: SSRF policy, signing, backoff, keys (M1-01..05) | implementation (Antigravity) | per plan | todo | — |
 | M2 | Persistence, auth, API (M2-01..05) | implementation (Antigravity) | per plan | todo | — |
 | M3 | Delivery engine and demo receiver (M3-01..04) | implementation (Antigravity) | per plan | todo | — |

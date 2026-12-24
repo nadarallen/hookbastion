@@ -65,7 +65,7 @@ Estimated effort: M0 1.5 days, M1 3 days, M2 3 days, M3 3.5 days, M4 2.5 days â‰
 - Tests: `Assembly_Loads_HasExpectedName`; `Live_Returns200`.
 - Acceptance: `A-NET`. DoD: `dotnet --version` and command results in the commit message.
 
-### [ ] M0-02 Web host baseline: problem details, security headers, telemetry, time
+### [x] M0-02 Web host baseline: problem details, security headers, telemetry, time
 - Requirements: NFR-006, NFR-010, SEC-007.
 - Files: `src/HookBastion.Web/Program.cs`, `src/HookBastion.Web/Api/Problems.cs`, `src/HookBastion.Web/Observability/Telemetry.cs`, `src/HookBastion.Web/appsettings.json`, `tests/HookBastion.Web.Tests/Host/*`.
 - Behaviour: problem details with `type` `https://hookbastion.dev/problems/<code>` and `traceId`; exception handler without stack traces outside Development; response headers `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` on `/api`; `TimeProvider.System`; OTel tracing/metrics/logging with `ActivitySource`/`Meter` `HookBastion`, OTLP only when the env var is set, **no HTTP client instrumentation and no `System.Net.Http` source**; `AddServerHeader=false`.

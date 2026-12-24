@@ -1,5 +1,6 @@
 using HookBastion.Web.Api;
 using HookBastion.Web.Observability;
+using Microsoft.AspNetCore.Diagnostics;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
@@ -29,8 +30,21 @@ app.Use(async (context, next) =>
     await next();
 });
 
-app.UseExceptionHandler();
-app.UseStatusCodePages();
+app.UseExceptionHandler(exceptionApp => exceptionApp.Run(async context =>
+{
+    IExceptionHandlerFeature? exceptionFeature = context.Features.Get<IExceptionHandlerFeature>();
+    int statusCode = exceptionFeature?.Error is BadHttpRequestException badRequest
+        ? badRequest.StatusCode
+        : StatusCodes.Status500InternalServerError;
+
+    await Problems.CreateProblemResult(context, statusCode).ExecuteAsync(context);
+}));
+
+app.UseStatusCodePages(async statusCodeContext =>
+{
+    HttpContext context = statusCodeContext.HttpContext;
+    await Problems.CreateProblemResult(context, context.Response.StatusCode).ExecuteAsync(context);
+});
 
 app.MapGet("/health/live", () => Results.Ok());
 

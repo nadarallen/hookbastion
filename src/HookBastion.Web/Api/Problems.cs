@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Microsoft.AspNetCore.Mvc;
 
 namespace HookBastion.Web.Api;
 
@@ -15,11 +16,48 @@ public static class Problems
     public static void Configure(ProblemDetailsOptions options)
     {
         options.CustomizeProblemDetails = context =>
-        {
-            int statusCode = context.ProblemDetails.Status ?? context.HttpContext.Response.StatusCode;
-            context.ProblemDetails.Type = $"{ProblemTypePrefix}{statusCode}";
-            context.ProblemDetails.Extensions["traceId"] =
-                Activity.Current?.Id ?? context.HttpContext.TraceIdentifier;
-        };
+            Populate(context.ProblemDetails, context.HttpContext);
     }
+
+    /// <summary>
+    /// Creates an <see cref="IResult"/> that always writes <c>application/problem+json</c> regardless of the <c>Accept</c> header.
+    /// </summary>
+    public static IResult CreateProblemResult(HttpContext context, int statusCode)
+    {
+        ProblemDetails problemDetails = new() { Status = statusCode };
+        Populate(problemDetails, context);
+        return Results.Json(problemDetails, statusCode: statusCode, contentType: "application/problem+json");
+    }
+
+    private static void Populate(ProblemDetails problemDetails, HttpContext httpContext)
+    {
+        int statusCode = problemDetails.Status ?? httpContext.Response.StatusCode;
+        string? existingType = problemDetails.Type;
+        if (string.IsNullOrEmpty(existingType) ||
+            !existingType.StartsWith(ProblemTypePrefix, StringComparison.Ordinal))
+        {
+            problemDetails.Type = $"{ProblemTypePrefix}{MapStatusCode(statusCode)}";
+        }
+
+        if (statusCode == StatusCodes.Status500InternalServerError)
+        {
+            problemDetails.Detail = null;
+        }
+
+        problemDetails.Extensions["traceId"] =
+            Activity.Current?.Id ?? httpContext.TraceIdentifier;
+    }
+
+    private static string MapStatusCode(int statusCode) => statusCode switch
+    {
+        StatusCodes.Status401Unauthorized => "unauthenticated",
+        StatusCodes.Status403Forbidden => "forbidden",
+        StatusCodes.Status404NotFound => "not-found",
+        StatusCodes.Status413PayloadTooLarge => "payload-too-large",
+        StatusCodes.Status415UnsupportedMediaType => "unsupported-media-type",
+        StatusCodes.Status429TooManyRequests => "rate-limited",
+        StatusCodes.Status500InternalServerError => "internal",
+        >= 400 and < 500 => "bad-request",
+        _ => "internal"
+    };
 }

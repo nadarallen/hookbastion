@@ -1,7 +1,7 @@
 # Architecture — hookbastion
 
 _Owner: architect. Keep this in step with the accepted ADRs in `docs/decisions/`._
-_Status: based on ADR 0001 (Proposed, 2026-12-16). The project set was approved by the user on 2026-12-16; the ADR's detailed choices still need the user's OK (see TASKS.md)._
+_Status: based on ADR 0001 (Accepted, 2026-12-24)._
 
 ## 1. Overview
 

@@ -1,6 +1,6 @@
 # 0001 — Stack, queue design, SSRF guard and v1 scope
 
-- **Status:** Proposed
+- **Status:** Accepted (approved by the user 2026-12-24)
 - **Date:** 2026-12-16
 - **Deciders:** user (approval), coordinator, architect
 - **Requirements:** FR-001..015, NFR-001..011, SEC-001..013

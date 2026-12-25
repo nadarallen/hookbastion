@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/HookBastion.Core/HookBastion.Core.csproj" />
+    <Project Path="src/HookBastion.Data/HookBastion.Data.csproj" />
+    <Project Path="src/HookBastion.Web/HookBastion.Web.csproj" />
+  </Folder>
+  <Folder Name="/samples/">
+    <Project Path="samples/HookBastion.DemoReceiver/HookBastion.DemoReceiver.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/HookBastion.Core.Tests/HookBastion.Core.Tests.csproj" />
+    <Project Path="tests/HookBastion.Web.Tests/HookBastion.Web.Tests.csproj" />
+  </Folder>
+</Solution>

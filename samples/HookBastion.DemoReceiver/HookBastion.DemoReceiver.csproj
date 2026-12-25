@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\HookBastion.Core\HookBastion.Core.csproj" />
+  </ItemGroup>
+</Project>

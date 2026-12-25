@@ -58,21 +58,21 @@ Estimated effort: M0 1.5 days, M1 3 days, M2 3 days, M3 3.5 days, M4 2.5 days �
 
 # M0: Skeleton, host baseline, CI
 
-### [ ] M0-01 Solution skeleton and build settings
+### [x] M0-01 Solution skeleton and build settings
 - Requirements: NFR-001, NFR-002.
 - Files: `global.json`, `Directory.Build.props`, `Directory.Packages.props`, `.editorconfig`, `HookBastion.slnx`, `.config/dotnet-tools.json`, `src/HookBastion.Core/*.csproj`, `src/HookBastion.Data/*.csproj`, `src/HookBastion.Web/*.csproj`, `src/HookBastion.Web/Program.cs`, `samples/HookBastion.DemoReceiver/*.csproj` + `Program.cs` (hello endpoint only), `tests/HookBastion.Core.Tests/*`, `tests/HookBastion.Web.Tests/*`.
 - Behaviour: same build settings as described in ARCHITECTURE §2/§3 (`net10.0`, nullable, `AnalysisLevel latest-recommended`, `EnforceCodeStyleInBuild`, central package management, `InvariantGlobalization`); `Program.cs` maps `/health/live` and ends with `public partial class Program;`.
 - Tests: `Assembly_Loads_HasExpectedName`; `Live_Returns200`.
 - Acceptance: `A-NET`. DoD: `dotnet --version` and command results in the commit message.
 
-### [ ] M0-02 Web host baseline: problem details, security headers, telemetry, time
+### [x] M0-02 Web host baseline: problem details, security headers, telemetry, time
 - Requirements: NFR-006, NFR-010, SEC-007.
 - Files: `src/HookBastion.Web/Program.cs`, `src/HookBastion.Web/Api/Problems.cs`, `src/HookBastion.Web/Observability/Telemetry.cs`, `src/HookBastion.Web/appsettings.json`, `tests/HookBastion.Web.Tests/Host/*`.
 - Behaviour: problem details with `type` `https://hookbastion.dev/problems/<code>` and `traceId`; exception handler without stack traces outside Development; response headers `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` on `/api`; `TimeProvider.System`; OTel tracing/metrics/logging with `ActivitySource`/`Meter` `HookBastion`, OTLP only when the env var is set, **no HTTP client instrumentation and no `System.Net.Http` source**; `AddServerHeader=false`.
 - Tests: `Problem_HasTypeUriAndTraceId`; `UnhandledException_Production_NoStackTrace`; `ApiResponse_HasNoStoreAndNosniff`; `Telemetry_DoesNotListenToSystemNetHttp` (assert the configured tracer sources exclude `System.Net.Http`); `ServerHeader_IsAbsent`.
 - Acceptance: `A-NET`.
 
-### [ ] M0-03 GitHub Actions CI, licence, README stub, env example
+### [x] M0-03 GitHub Actions CI, licence, README stub, env example
 - Requirements: NFR-002, NFR-003, NFR-007, SEC-012, SEC-013.
 - Files: `.github/workflows/ci.yml`, `LICENSE`, `README.md`, `.env.example`, `.dockerignore`.
 - Behaviour: same CI shape as sarifdesk's M0-03 (checkout, setup-dotnet from `global.json`, restore, format verify, build `-warnaserror`, test with coverage, vulnerable-package check, `permissions: contents: read`, no secrets, no deploy). MIT `LICENSE` (year 2026, holder = `git config user.name`; ask if unset). README stub. `.env.example`: `POSTGRES_PASSWORD=`, `ConnectionStrings__HookBastion=` empty.

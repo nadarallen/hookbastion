@@ -113,7 +113,7 @@ Estimated effort: M0 1.5 days, M1 3 days, M2 3 days, M3 3.5 days, M4 2.5 days â‰
 - Tests: `Sign_KnownAnswer_MatchesHardCodedValue` (fixed secret/id/ts/body; expected value computed once with an independent `openssl dgst -sha256 -hmac` style calculation documented in the test comment); `Verify_RoundTrip_Ok`; `Verify_TamperedBody_Fails`; `Verify_OldTimestamp_Fails`; `Verify_FutureTimestampBeyondTolerance_Fails`; `Verify_MultipleSignaturesOneValid_Ok`; `Verify_MissingHeader_Fails`; `Generate_Is32BytesAndPrefixed`; `Decode_BadPrefix_Throws`.
 - Acceptance: `A-NET`.
 
-### [ ] M1-04 `Backoff`, `RetryAfter` and `AttemptClassifier`
+### [x] M1-04 `Backoff`, `RetryAfter` and `AttemptClassifier`
 - Requirements: FR-008.
 - Files: `src/HookBastion.Core/Delivery/*`, `tests/HookBastion.Core.Tests/Delivery/*`.
 - Signatures: `Backoff.NextDelay(int attempt, BackoffOptions o, double random01) -> TimeSpan`; `RetryAfter.TryParse(string? header, DateTimeOffset now, out TimeSpan delay)`; `AttemptClassifier.Classify(int? httpStatus, Exception? error) -> (AttemptOutcome Outcome, bool Retryable)`; `DeliveryStatus` and `AttemptOutcome` enums.

@@ -106,7 +106,7 @@ Estimated effort: M0 1.5 days, M1 3 days, M2 3 days, M3 3.5 days, M4 2.5 days â‰
 - Tests (`[Theory]`): reject `ftp://a.example`, `file:///etc/passwd`, `https://user:pw@a.example/`, `https://a.example/#x`, `https://a.example:22/`, `http://a.example/` (when `AllowHttp=false`), `https://localhost/`, `https://LOCALHOST./`, `https://foo.localhost/`, `https://127.0.0.1/`, `https://[::1]/`, `https://[::ffff:169.254.169.254]/`, `https://2130706433/`, `https://0x7f000001/`, `https://0177.0.0.1/`, `https://127.1/`, relative `/hook`, a 2049-char URL; accept `https://hooks.example.com/x?y=1`, `https://hooks.example.com:8443/`, `http://a.example:8080/` when `AllowHttp=true`, `https://bÃ¼cher.example/`.
 - Acceptance: `A-NET`.
 
-### [ ] M1-03 Standard Webhooks signer and verifier
+### [x] M1-03 Standard Webhooks signer and verifier
 - Requirements: FR-002, FR-007, SEC-006.
 - Files: `src/HookBastion.Core/Signing/*`, `tests/HookBastion.Core.Tests/Signing/*`.
 - Signatures: `EndpointSecret.Generate() -> string` (`whsec_` + base64 of 32 bytes), `EndpointSecret.Decode(string) -> byte[]`; `WebhookSigner.Sign(byte[] secret, string id, long timestamp, ReadOnlySpan<byte> body) -> string` (`v1,<base64>`); `WebhookVerifier.Verify(string secret, IReadOnlyDictionary<string,string> headers, ReadOnlySpan<byte> body, DateTimeOffset now, TimeSpan tolerance) -> VerifyResult` (accepts a space-separated list of signatures, any match passes; constant-time compare).

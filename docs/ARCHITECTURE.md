@@ -174,8 +174,8 @@ Otherwise the address is **allowed only if** it is IPv4 global unicast or IPv6 i
 | `10.0.0.0/8` private | `::/96` IPv4-compatible (deprecated) |
 | `100.64.0.0/10` CGNAT | `64:ff9b:1::/48` local-use NAT64 |
 | `127.0.0.0/8` loopback | `100::/64` discard |
-| `169.254.0.0/16` link-local incl. **169.254.169.254** metadata | `2001::/32` Teredo |
-| `172.16.0.0/12` private | `2001:db8::/32` documentation |
+| `169.254.0.0/16` link-local incl. **169.254.169.254** metadata | `2001::/32` Teredo, `2001::/23` IETF protocol assignments |
+| `172.16.0.0/12` private | `2001:db8::/32`, `3fff::/20` documentation |
 | `192.0.0.0/24` IETF protocol assignments | `2002::/16` 6to4 |
 | `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` documentation | `fc00::/7` unique local incl. **fd00:ec2::254** metadata |
 | `192.88.99.0/24` 6to4 relay | `fe80::/10` link-local, `fec0::/10` site-local |

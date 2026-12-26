@@ -153,4 +153,99 @@ public sealed class WebhookSigningTests
         Assert.False(result.IsValid);
         Assert.Equal("missing-header", result.Reason);
     }
+
+    [Fact]
+    public void Sign_EmptySecret_ThrowsArgumentException()
+    {
+        Assert.Throws<ArgumentException>(() => WebhookSigner.Sign([], "msg_1", 1700000000, "{}"u8));
+    }
+
+    [Fact]
+    public void Verify_BadSecret_Fails()
+    {
+        DateTimeOffset now = DateTimeOffset.FromUnixTimeSeconds(1700000000);
+        var headers = new Dictionary<string, string>
+        {
+            ["webhook-id"] = "msg_1",
+            ["webhook-timestamp"] = "1700000000",
+            ["webhook-signature"] = "v1,AAAA"
+        };
+
+        VerifyResult result = WebhookVerifier.Verify("not-a-valid-secret", headers, "{}"u8, now, TimeSpan.FromMinutes(5));
+
+        Assert.False(result.IsValid);
+        Assert.Equal("bad-secret", result.Reason);
+    }
+
+    [Theory]
+    [InlineData("abc")]
+    [InlineData("-1700000000")]
+    [InlineData("99999999999999999999999999")]
+    public void Verify_BadTimestamp_Fails(string timestampHeader)
+    {
+        DateTimeOffset now = DateTimeOffset.FromUnixTimeSeconds(1700000000);
+        var headers = new Dictionary<string, string>
+        {
+            ["webhook-id"] = "msg_1",
+            ["webhook-timestamp"] = timestampHeader,
+            ["webhook-signature"] = "v1,AAAA"
+        };
+
+        VerifyResult result = WebhookVerifier.Verify(TestSecret, headers, "{}"u8, now, TimeSpan.FromMinutes(5));
+
+        Assert.False(result.IsValid);
+        Assert.Equal("bad-timestamp", result.Reason);
+    }
+
+    [Fact]
+    public void Verify_TimestampOutOfDateTimeOffsetRange_Fails()
+    {
+        DateTimeOffset now = DateTimeOffset.FromUnixTimeSeconds(1700000000);
+        var headers = new Dictionary<string, string>
+        {
+            ["webhook-id"] = "msg_1",
+            ["webhook-timestamp"] = "9999999999999999",
+            ["webhook-signature"] = "v1,AAAA"
+        };
+
+        VerifyResult result = WebhookVerifier.Verify(TestSecret, headers, "{}"u8, now, TimeSpan.FromMinutes(5));
+
+        Assert.False(result.IsValid);
+        Assert.Equal("timestamp-out-of-range", result.Reason);
+    }
+
+    [Fact]
+    public void Verify_IdWithDot_Fails()
+    {
+        DateTimeOffset now = DateTimeOffset.FromUnixTimeSeconds(1700000000);
+        var headers = new Dictionary<string, string>
+        {
+            ["webhook-id"] = "msg.1",
+            ["webhook-timestamp"] = "1700000000",
+            ["webhook-signature"] = "v1,AAAA"
+        };
+
+        VerifyResult result = WebhookVerifier.Verify(TestSecret, headers, "{}"u8, now, TimeSpan.FromMinutes(5));
+
+        Assert.False(result.IsValid);
+        Assert.Equal("no-match", result.Reason);
+    }
+
+    [Fact]
+    public void Verify_WrongLengthSignature_Fails()
+    {
+        DateTimeOffset now = DateTimeOffset.FromUnixTimeSeconds(1700000000);
+        string shortSig = "v1," + Convert.ToBase64String(new byte[16]);
+        var headers = new Dictionary<string, string>
+        {
+            ["webhook-id"] = "msg_1",
+            ["webhook-timestamp"] = "1700000000",
+            ["webhook-signature"] = shortSig
+        };
+
+        VerifyResult result = WebhookVerifier.Verify(TestSecret, headers, "{}"u8, now, TimeSpan.FromMinutes(5));
+
+        Assert.False(result.IsValid);
+        Assert.Equal("no-match", result.Reason);
+    }
 }

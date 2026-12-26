@@ -167,5 +167,28 @@ public sealed class IpPolicyTests
     public void Constructor_InvalidCidr_ThrowsArgumentException()
     {
         Assert.Throws<ArgumentException>(() => new IpPolicy(new SsrfOptions { AllowedCidrs = ["not-a-cidr"] }));
+        Assert.Throws<ArgumentException>(() => new IpPolicy(new SsrfOptions { AllowedCidrs = ["   "] }));
+    }
+
+    [Fact]
+    public void Evaluate_Ipv6NonGlobal_BlockedUnlessOverridden()
+    {
+        SsrfDecision blocked = _policy.Evaluate(IPAddress.Parse("4000::1"));
+        Assert.False(blocked.Allowed);
+        Assert.Equal("ipv6-non-global", blocked.Reason);
+
+        var overridePolicy = new IpPolicy(new SsrfOptions { AllowedCidrs = ["4000::/16"] });
+        SsrfDecision allowed = overridePolicy.Evaluate(IPAddress.Parse("4000::1"));
+        Assert.True(allowed.Allowed);
+        Assert.Equal("allowed-by-override", allowed.Reason);
+    }
+
+    [Fact]
+    public void EvaluateAll_AllBlocked_ReturnsFirstBlockedReason()
+    {
+        SsrfDecision decision = _policy.EvaluateAll([IPAddress.Parse("10.0.0.1"), IPAddress.Parse("192.168.1.1")]);
+
+        Assert.False(decision.Allowed);
+        Assert.Equal("ipv4-private", decision.Reason);
     }
 }

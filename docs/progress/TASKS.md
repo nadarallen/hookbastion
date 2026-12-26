@@ -5,7 +5,7 @@ _Owner: coordinator. Read this first in every session. Detail goes in linked fil
 ## Handoff
 - **Goal right now:** M0 merged to main in PR #1; M1-01 to M1-05 built on `t3/hookbastion-m1`.
 - **State:** M1-01 to M1-05 done; awaiting M1 exit gate (coverage check and security review).
-- **Last verified state:** M1-05 built with 0 warnings and all unit tests passing.
+- **Last verified state:** M1-05 built with 0 warnings and all unit tests passing; branch coverage tests for `Ssrf/` and `Signing/` added.
 - **Next action:** M1 security review (`docs/progress/reviews/m1-security.md`) and branch coverage check for `Ssrf/` and `Signing/`.
 - **Follow-ups:** `bad-request` is used for 4xx statuses that `API_CONTRACTS.md` section 2 does not list; add it there or replace it in M2. For M3, keep `System.Net.Http.HttpClient` logs from exporting full URLs (SEC-007).
 - **Blockers:**

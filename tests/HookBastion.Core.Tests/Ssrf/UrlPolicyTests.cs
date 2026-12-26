@@ -37,6 +37,9 @@ public sealed class UrlPolicyTests
     [InlineData("https://0177.0.0.1/", "ssrf-blocked")]
     [InlineData("https://127.1/", "ssrf-blocked")]
     [InlineData("https://127\u30020\u30020\u30021/", "ssrf-blocked")]
+    [InlineData("https://1..2.3/", "invalid-url")]
+    [InlineData("https://1.2.3.1234/", "ssrf-blocked")]
+    [InlineData("https://256.1.1.1/", "ssrf-blocked")]
     public void Check_RejectedUrl_ReturnsExpectedErrorCode(string url, string expectedErrorCode)
     {
         SsrfUrlResult result = _policy.Check(url);
@@ -109,5 +112,85 @@ public sealed class UrlPolicyTests
 
         Assert.False(result.Ok);
         Assert.Equal("ssrf-blocked", result.ErrorCode);
+    }
+
+    [Theory]
+    [InlineData("", "url-empty")]
+    [InlineData("https://", "host-missing")]
+    [InlineData("https:///path", "host-missing")]
+    [InlineData("https://./", "host-missing")]
+    [InlineData("https://[]/", "host-invalid")]
+    [InlineData("https://[/path", "host-invalid")]
+    [InlineData("https://[::1]foo/", "host-invalid")]
+    [InlineData("https://[::1]:/", "host-invalid")]
+    [InlineData("https://a]b.example/", "host-invalid")]
+    [InlineData("https://a.example:80:443/", "host-invalid")]
+    [InlineData("https://[not-an-ip]/", "host-invalid")]
+    [InlineData("https://[127.0.0.1]/", "host-invalid")]
+    [InlineData("https://a.example:abc/", "port-invalid")]
+    [InlineData("https://a.example:70000/", "port-invalid")]
+    public void Check_MalformedUrl_ReturnsExpectedReason(string url, string expectedReason)
+    {
+        SsrfUrlResult result = _policy.Check(url);
+
+        Assert.False(result.Ok);
+        Assert.Equal("invalid-url", result.ErrorCode);
+        Assert.Equal(expectedReason, result.Reason);
+    }
+
+    [Fact]
+    public void Check_LabelExceeding63Chars_ReturnsHostInvalid()
+    {
+        string url = "https://" + new string('a', 64) + ".example/";
+
+        SsrfUrlResult result = _policy.Check(url);
+
+        Assert.False(result.Ok);
+        Assert.Equal("invalid-url", result.ErrorCode);
+        Assert.Equal("host-invalid", result.Reason);
+    }
+
+    [Fact]
+    public void Check_EmptyAllowedPorts_RejectsDefaultPort()
+    {
+        var policy = new UrlPolicy(new SsrfOptions { AllowedPorts = [] });
+
+        SsrfUrlResult result = policy.Check("https://a.example/");
+
+        Assert.False(result.Ok);
+        Assert.Equal("invalid-url", result.ErrorCode);
+        Assert.Equal("port-not-allowed", result.Reason);
+    }
+
+    [Theory]
+    [InlineData("https://1.1.1.1/")]
+    [InlineData("https://[2606:4700:4700::1111]/")]
+    [InlineData("https://a.example./")]
+    [InlineData("https://a.b.c.d/")]
+    public void Check_AllowedLiteralAndNonQuadHosts_ReturnsSuccess(string url)
+    {
+        SsrfUrlResult result = _policy.Check(url);
+
+        Assert.True(result.Ok);
+        Assert.NotNull(result.Uri);
+    }
+
+    [Fact]
+    public void Check_HttpDefaultPortWhenAllowHttpTrue_ReturnsSuccess()
+    {
+        SsrfUrlResult result = _allowHttpPolicy.Check("http://a.example/");
+
+        Assert.True(result.Ok);
+        Assert.NotNull(result.Uri);
+    }
+
+    [Fact]
+    public void Check_LeadingZeroLabelInDomain_IsBlockedAsAmbiguousNumericHost()
+    {
+        SsrfUrlResult result = _policy.Check("https://01.example.com/");
+
+        Assert.False(result.Ok);
+        Assert.Equal("ssrf-blocked", result.ErrorCode);
+        Assert.Equal("ambiguous-numeric-host", result.Reason);
     }
 }

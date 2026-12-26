@@ -98,7 +98,7 @@ Estimated effort: M0 1.5 days, M1 3 days, M2 3 days, M3 3.5 days, M4 2.5 days â‰
   - `EvaluateAll_Empty_Blocked`; `EvaluateAll_PublicAndPrivate_Blocked`; `EvaluateAll_AllPublic_Allowed`.
 - Acceptance: `A-NET`.
 
-### [ ] M1-02 `UrlPolicy`
+### [x] M1-02 `UrlPolicy`
 - Requirements: SEC-001, SEC-004.
 - Files: `src/HookBastion.Core/Ssrf/UrlPolicy.cs`, `tests/HookBastion.Core.Tests/Ssrf/UrlPolicyTests.cs`.
 - Signature: `public SsrfUrlResult Check(string url)` and `Check(Uri uri)` â†’ `{ Ok, ErrorCode ("invalid-url" | "ssrf-blocked"), Reason, Uri? }`.

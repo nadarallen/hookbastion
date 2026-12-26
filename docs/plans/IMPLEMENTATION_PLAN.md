@@ -120,7 +120,7 @@ Estimated effort: M0 1.5 days, M1 3 days, M2 3 days, M3 3.5 days, M4 2.5 days โ
 - Tests: `NextDelay_Attempt1_Between5And10s`; `NextDelay_Grows_Exponentially`; `NextDelay_NeverExceedsCap`; `NextDelay_Random0And1_Bounds`; `RetryAfter_Seconds`; `RetryAfter_HttpDate`; `RetryAfter_Garbage_False`; classifier `[Theory]` for every row of ARCHITECTURE ยง5.4 (200, 204, 302, 307-over-limit, 400, 401, 404, 408, 410, 429, 500, 503, `TaskCanceledException` timeout, `HttpRequestException` with `SocketError.ConnectionRefused`, `SsrfBlockedException`).
 - Acceptance: `A-NET`.
 
-### [ ] M1-05 `ApiKeyFormat` and scopes
+### [x] M1-05 `ApiKeyFormat` and scopes
 - Requirements: SEC-008.
 - Files: `src/HookBastion.Core/Keys/*`, `tests/HookBastion.Core.Tests/Keys/*`.
 - Behaviour: as sarifdesk's design with prefix `hb_` and scopes `[Flags] KeyScope { Publish=1, Admin=2 }` (independent code; do not reference sarifdesk).

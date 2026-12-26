@@ -85,7 +85,7 @@ Estimated effort: M0 1.5 days, M1 3 days, M2 3 days, M3 3.5 days, M4 2.5 days â‰
 
 # M1: Core logic (pure C#, no database, no sockets)
 
-### [ ] M1-01 `IpPolicy` and blocked ranges
+### [x] M1-01 `IpPolicy` and blocked ranges
 - Requirements: SEC-002, SEC-003, SEC-005.
 - Files: `src/HookBastion.Core/Ssrf/IpPolicy.cs`, `BlockedRanges.cs`, `SsrfOptions.cs`, `SsrfDecision.cs`, `tests/HookBastion.Core.Tests/Ssrf/IpPolicyTests.cs`.
 - Signatures: `public sealed class IpPolicy(SsrfOptions options) { public SsrfDecision Evaluate(IPAddress address); public SsrfDecision EvaluateAll(IReadOnlyList<IPAddress> addresses); }`; `public readonly record struct SsrfDecision(bool Allowed, string Reason)`.

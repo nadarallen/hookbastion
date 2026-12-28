@@ -133,7 +133,7 @@ Estimated effort: M0 1.5 days, M1 3 days, M2 3 days, M3 3.5 days, M4 2.5 days โ
 
 # M2: Persistence, auth and API
 
-### [ ] M2-01 DbContext, entities, migration, Data Protection, test fixture
+### [x] M2-01 DbContext, entities, migration, Data Protection, test fixture
 - Requirements: FR-001, FR-004, FR-009, SEC-006.
 - Files: `src/HookBastion.Data/**`, `src/HookBastion.Web/Program.cs`, `src/HookBastion.Web/Application/SecretProtector.cs`, `tests/HookBastion.Web.Tests/Infrastructure/*`, `tests/HookBastion.Web.Tests/Data/*`.
 - Behaviour: ARCHITECTURE ยง7 (snake_case, constraints, partial unique index on idempotency). Migration `0001_Initial`. `AddDataProtection().SetApplicationName("hookbastion").PersistKeysToFileSystem(KeysPath)` (ephemeral in tests). `/health/ready` checks the DB. Postgres fixture as in sarifdesk.

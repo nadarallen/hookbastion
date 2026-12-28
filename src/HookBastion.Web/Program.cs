@@ -1,6 +1,11 @@
+using HookBastion.Data;
 using HookBastion.Web.Api;
+using HookBastion.Web.Application;
 using HookBastion.Web.Observability;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
@@ -8,6 +13,41 @@ builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddProblemDetails(Problems.Configure);
 builder.AddHookBastionTelemetry();
+builder.Services.AddHookBastionData();
+builder.Services.AddSingleton<SecretProtector>();
+
+string? keysPath = builder.Configuration["DataProtection:KeysPath"];
+if (!string.IsNullOrWhiteSpace(keysPath))
+{
+    builder.Services.AddDataProtection()
+        .SetApplicationName("hookbastion")
+        .PersistKeysToFileSystem(new DirectoryInfo(keysPath));
+}
+else if (!builder.Environment.IsDevelopment() && !EF.IsDesignTime)
+{
+    throw new InvalidOperationException(
+        "DataProtection:KeysPath must be configured outside Development so stored endpoint secrets remain readable across restarts.");
+}
+else
+{
+    builder.Services.AddDataProtection()
+        .SetApplicationName("hookbastion");
+}
+
+builder.Services.AddHealthChecks()
+    .AddDbContextCheck<HookBastionDbContext>(
+        name: "database",
+        failureStatus: HealthStatus.Unhealthy,
+        customTestQuery: async (db, ct) =>
+        {
+            if (!await db.Database.CanConnectAsync(ct))
+            {
+                return false;
+            }
+
+            IEnumerable<string> pending = await db.Database.GetPendingMigrationsAsync(ct);
+            return !pending.Any();
+        });
 
 WebApplication app = builder.Build();
 
@@ -47,6 +87,7 @@ app.UseStatusCodePages(async statusCodeContext =>
 });
 
 app.MapGet("/health/live", () => Results.Ok());
+app.MapHealthChecks("/health/ready");
 
 app.Run();
 

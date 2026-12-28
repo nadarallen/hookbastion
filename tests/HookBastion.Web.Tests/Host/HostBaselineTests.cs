@@ -13,13 +13,22 @@ using Xunit;
 namespace HookBastion.Web.Tests.Host;
 
 [Trait("Category", "Integration")]
-public sealed class HostBaselineTests : IClassFixture<WebApplicationFactory<Program>>
+public sealed class HostBaselineTests : IClassFixture<WebApplicationFactory<Program>>, IDisposable
 {
     private readonly WebApplicationFactory<Program> _factory;
+    private readonly string _keysPath = Path.Combine(Path.GetTempPath(), $"hb-host-tests-{Guid.NewGuid():N}");
 
     public HostBaselineTests(WebApplicationFactory<Program> factory)
     {
         _factory = factory;
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_keysPath))
+        {
+            Directory.Delete(_keysPath, recursive: true);
+        }
     }
 
     [Fact]
@@ -48,6 +57,7 @@ public sealed class HostBaselineTests : IClassFixture<WebApplicationFactory<Prog
         using WebApplicationFactory<Program> factory = _factory.WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Production");
+            builder.UseSetting("DataProtection:KeysPath", _keysPath);
             builder.ConfigureServices(services =>
                 services.AddSingleton<IStartupFilter, TestEndpointsStartupFilter>());
         });
@@ -100,6 +110,7 @@ public sealed class HostBaselineTests : IClassFixture<WebApplicationFactory<Prog
         using WebApplicationFactory<Program> factory = _factory.WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Production");
+            builder.UseSetting("DataProtection:KeysPath", _keysPath);
             builder.ConfigureServices(services =>
                 services.AddSingleton<IStartupFilter, TestEndpointsStartupFilter>());
         });
@@ -163,6 +174,7 @@ public sealed class HostBaselineTests : IClassFixture<WebApplicationFactory<Prog
         using WebApplicationFactory<Program> factory = _factory.WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Production");
+            builder.UseSetting("DataProtection:KeysPath", _keysPath);
             builder.ConfigureServices(services =>
                 services.AddSingleton<IStartupFilter, TestEndpointsStartupFilter>());
         });
@@ -174,6 +186,15 @@ public sealed class HostBaselineTests : IClassFixture<WebApplicationFactory<Prog
 
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
         AssertSecurityHeaders(response, expectNoStore: true);
+    }
+
+    [Fact]
+    public void Host_ProductionWithoutKeysPath_ThrowsOnStart()
+    {
+        using WebApplicationFactory<Program> factory = _factory.WithWebHostBuilder(builder =>
+            builder.UseEnvironment("Production"));
+
+        Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
     }
 
     [Fact]

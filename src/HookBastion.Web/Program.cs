@@ -59,6 +59,7 @@ deliveryOptions.Validate();
 builder.Services.AddSingleton(deliveryOptions);
 builder.Services.AddSingleton<PinnedConnectionFactory>();
 builder.Services.AddSingleton<DeliveryClient>();
+builder.Services.AddSingleton<DeliveryProcessor>();
 builder.Services.AddHttpClient(DeliveryClient.HttpClientName, client =>
 {
     client.Timeout = Timeout.InfiniteTimeSpan;

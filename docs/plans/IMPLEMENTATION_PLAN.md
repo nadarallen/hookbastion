@@ -179,7 +179,7 @@ Estimated effort: M0 1.5 days, M1 3 days, M2 3 days, M3 3.5 days, M4 2.5 days �
 - Tests: `Send_Success_SignatureVerifiesAtReceiver`; `Send_HostHeaderIsHostname_ConnectionUsesPinnedIp` (FakeDnsResolver `receiver.test` → 127.0.0.1; receiver sees `Host: receiver.test:<port>`; attempt `resolvedIp == "127.0.0.1"`); `Send_HostResolvesToBlocked_SsrfBlockedNoConnection` (receiver's request count stays 0); `Send_DnsRebinding_SecondResolutionPrivate_Blocked` (FakeDnsResolver returns 127.0.0.1 (allowlisted) for the registration lookup, then `10.0.0.5` at connect → `SsrfBlocked`); `Send_MixedAnswer_Blocked`; `Send_307ToAllowedPath_Followed`; `Send_307ToMetadata_SsrfBlocked`; `Send_307ToIpv4MappedLoopbackNotAllowlisted_Blocked` (`[::ffff:127.0.0.2]`); `Send_302_RedirectRejected`; `Send_FourRedirects_RedirectRejected`; `Send_SlowReceiver_TimeoutAfter10s` (`AttemptTimeout` lowered to 500 ms in the test); `Send_HugeBody_SnippetCapped1KiB`; `Send_ControlCharsInBody_SnippetSanitised`; `Send_ProxyEnvVarSet_Ignored` (`HTTPS_PROXY` set to a dead address; delivery still succeeds); `Logs_NeverContainPathQueryOrSecret` (URL with `?token=s3cr3t`; capture logs and the attempt row).
 - Acceptance: `A-NET`.
 
-### [ ] M3-02 `DeliveryProcessor`: claim with leases, attempt, persist, retry, dead-letter
+### [x] M3-02 `DeliveryProcessor`: claim with leases, attempt, persist, retry, dead-letter
 - Requirements: FR-006, FR-008, FR-009, NFR-004.
 - Files: `src/HookBastion.Web/Delivery/DeliveryProcessor.cs`, `tests/HookBastion.Web.Tests/Delivery/DeliveryProcessorTests.cs`.
 - Signature: `public Task<int> RunOnceAsync(CancellationToken ct)` (returns deliveries processed).

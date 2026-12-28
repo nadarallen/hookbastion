@@ -86,26 +86,29 @@ public sealed class DeliveryQueries(
         }
 
         int totalCount = await query.CountAsync(ct);
+        long skip = (long)(page - 1) * pageSize;
 
-        List<DeliveryResponse> items = await query
-            .OrderByDescending(d => d.CreatedAt)
-            .ThenBy(d => d.Id)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
-            .Select(d => new DeliveryResponse(
-                d.Id,
-                d.MessageId,
-                d.EndpointId,
-                d.Message!.EventType,
-                d.Status.ToString(),
-                d.AttemptCount,
-                d.NextAttemptAt,
-                d.LastOutcome.HasValue ? d.LastOutcome.Value.ToString() : null,
-                d.LastError,
-                d.ReplayCount,
-                d.CreatedAt,
-                d.CompletedAt))
-            .ToListAsync(ct);
+        List<DeliveryResponse> items = skip > int.MaxValue
+            ? []
+            : await query
+                .OrderByDescending(d => d.CreatedAt)
+                .ThenBy(d => d.Id)
+                .Skip((int)skip)
+                .Take(pageSize)
+                .Select(d => new DeliveryResponse(
+                    d.Id,
+                    d.MessageId,
+                    d.EndpointId,
+                    d.Message!.EventType,
+                    d.Status.ToString(),
+                    d.AttemptCount,
+                    d.NextAttemptAt,
+                    d.LastOutcome.HasValue ? d.LastOutcome.Value.ToString() : null,
+                    d.LastError,
+                    d.ReplayCount,
+                    d.CreatedAt,
+                    d.CompletedAt))
+                .ToListAsync(ct);
 
         return new PageResponse<DeliveryResponse>(items, page, pageSize, totalCount);
     }
@@ -178,6 +181,22 @@ public sealed class DeliveryQueries(
     public async Task<EndpointService.ServiceResult<DeliveryResponse>> ReplayAsync(Guid id, CancellationToken ct)
     {
         DateTimeOffset now = timeProvider.GetUtcNow();
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+        HookBastion.Data.Entities.Endpoint? endpoint = await db.Endpoints
+            .FromSql($"SELECT e.* FROM endpoints e INNER JOIN deliveries d ON d.endpoint_id = e.id WHERE d.id = {id} FOR SHARE OF e")
+            .AsNoTracking()
+            .FirstOrDefaultAsync(ct);
+
+        if (endpoint is null)
+        {
+            return new EndpointService.ServiceResult<DeliveryResponse>(null, StatusCodes.Status404NotFound, "not-found");
+        }
+
+        if (endpoint.DeletedAt is not null)
+        {
+            return new EndpointService.ServiceResult<DeliveryResponse>(null, StatusCodes.Status409Conflict, "invalid-state");
+        }
 
         int updated = await db.Deliveries
             .Where(d => d.Id == id
@@ -197,14 +216,10 @@ public sealed class DeliveryQueries(
 
         if (updated == 0)
         {
-            bool exists = await db.Deliveries
-                .AsNoTracking()
-                .AnyAsync(d => d.Id == id, ct);
-
-            return exists
-                ? new EndpointService.ServiceResult<DeliveryResponse>(null, StatusCodes.Status409Conflict, "invalid-state")
-                : new EndpointService.ServiceResult<DeliveryResponse>(null, StatusCodes.Status404NotFound, "not-found");
+            return new EndpointService.ServiceResult<DeliveryResponse>(null, StatusCodes.Status409Conflict, "invalid-state");
         }
+
+        await tx.CommitAsync(ct);
 
         DeliveryResponse? delivery = await db.Deliveries
             .AsNoTracking()

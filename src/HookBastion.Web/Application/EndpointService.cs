@@ -237,6 +237,8 @@ public sealed partial class EndpointService(
             }
         }
 
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+
         HookBastion.Data.Entities.Endpoint? entity = await db.Endpoints
             .FromSql($"SELECT * FROM endpoints WHERE id = {id} AND deleted_at IS NULL FOR UPDATE")
             .FirstOrDefaultAsync(ct);
@@ -273,6 +275,7 @@ public sealed partial class EndpointService(
 
         entity.UpdatedAt = timeProvider.GetUtcNow();
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
 
         return Ok(ToResponse(entity));
     }

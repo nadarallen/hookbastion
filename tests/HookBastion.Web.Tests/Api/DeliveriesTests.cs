@@ -365,6 +365,113 @@ public sealed class DeliveriesTests(PostgresFixture postgres) : IClassFixture<Po
         await second.AssertProblemAsync(HttpStatusCode.TooManyRequests, "rate-limited");
     }
 
+    [Theory]
+    [InlineData(2147483647, 1)]
+    [InlineData(2147483647, 50)]
+    [InlineData(2147483647, 200)]
+    [InlineData(21474838, 200)]
+    public async Task Deliveries_PageOverflow_200EmptyWithTotalCount(int page, int pageSize)
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("hooks.example.com", PublicIp);
+
+        HttpClient admin = await factory.CreateClientAsync(KeyScope.Admin);
+        _ = await CreateEndpointAsync(admin, "https://hooks.example.com/hook", OrderCreated);
+
+        HttpClient publisher = await factory.CreateClientAsync(KeyScope.Publish);
+        _ = await PublishSingleAsync(publisher, "order.created");
+
+        HttpResponseMessage resp = await admin.GetAsync(
+            $"/api/v1/deliveries?page={page}&pageSize={pageSize}",
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        JsonNode body = await resp.ReadNodeAsync();
+        Assert.Empty(body["items"]!.AsArray());
+        Assert.Equal(1, (int)body["totalCount"]!);
+    }
+
+    [Theory]
+    [InlineData("1")]
+    [InlineData("Pending,InFlight")]
+    [InlineData("pending")]
+    [InlineData("%20Pending")]
+    [InlineData("")]
+    public async Task Deliveries_InvalidStatusQuery_400ValidationFailed(string rawStatus)
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        HttpClient admin = await factory.CreateClientAsync(KeyScope.Admin);
+
+        HttpResponseMessage resp = await admin.GetAsync(
+            $"/api/v1/deliveries?status={rawStatus}",
+            TestContext.Current.CancellationToken);
+
+        await resp.AssertProblemAsync(HttpStatusCode.BadRequest, "validation-failed");
+    }
+
+    [Fact]
+    public async Task Replay_LockedEndpointDeletedConcurrently_409AndStillDeadLettered()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("hooks.example.com", PublicIp);
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        HttpClient admin = await factory.CreateClientAsync(KeyScope.Admin);
+        Guid epId = await CreateEndpointAsync(admin, "https://hooks.example.com/hook", OrderCreated);
+
+        HttpClient publisher = await factory.CreateClientAsync(KeyScope.Publish);
+        Guid deliveryId = await PublishSingleAsync(publisher, "order.created");
+
+        await using (AsyncServiceScope setupScope = factory.Services.CreateAsyncScope())
+        {
+            HookBastionDbContext setupDb = setupScope.ServiceProvider.GetRequiredService<HookBastionDbContext>();
+            await setupDb.Deliveries.Where(d => d.Id == deliveryId).ExecuteUpdateAsync(
+                s => s.SetProperty(d => d.Status, DeliveryStatus.DeadLettered),
+                ct);
+        }
+
+        Task<HttpResponseMessage> replayTask;
+        await using (AsyncServiceScope lockScope = factory.Services.CreateAsyncScope())
+        {
+            HookBastionDbContext lockDb = lockScope.ServiceProvider.GetRequiredService<HookBastionDbContext>();
+            await using var tx = await lockDb.Database.BeginTransactionAsync(ct);
+            try
+            {
+                _ = await lockDb.Endpoints
+                    .FromSql($"SELECT * FROM endpoints WHERE id = {epId} FOR UPDATE")
+                    .FirstOrDefaultAsync(ct);
+                await lockDb.Database.ExecuteSqlAsync(
+                    $"UPDATE endpoints SET deleted_at = NOW() WHERE id = {epId}",
+                    ct);
+
+                replayTask = admin.PostAsync($"/api/v1/deliveries/{deliveryId}/replay", null, ct);
+
+                Task finished = await Task.WhenAny(replayTask, Task.Delay(500, ct));
+                Assert.NotSame(replayTask, finished);
+
+                await tx.CommitAsync(ct);
+            }
+            finally
+            {
+                await tx.DisposeAsync();
+            }
+        }
+
+        HttpResponseMessage replayResp = await replayTask;
+        await replayResp.AssertProblemAsync(HttpStatusCode.Conflict, "invalid-state");
+
+        await using (AsyncServiceScope verifyScope = factory.Services.CreateAsyncScope())
+        {
+            HookBastionDbContext verifyDb = verifyScope.ServiceProvider.GetRequiredService<HookBastionDbContext>();
+            DeliveryEntity? delivery = await verifyDb.Deliveries.AsNoTracking().FirstOrDefaultAsync(d => d.Id == deliveryId, ct);
+            Assert.NotNull(delivery);
+            Assert.Equal(DeliveryStatus.DeadLettered, delivery.Status);
+        }
+    }
+
     private static async Task<Guid> CreateEndpointAsync(HttpClient admin, string url, string[] eventTypes)
     {
         HttpResponseMessage resp = await admin.PostAsJsonAsync(

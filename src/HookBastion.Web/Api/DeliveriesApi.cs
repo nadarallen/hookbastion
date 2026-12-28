@@ -41,6 +41,31 @@ public static class DeliveriesApi
         return group;
     }
 
+    private static bool TryParseExactDeliveryStatus(string rawStatus, out DeliveryStatus status)
+    {
+        switch (rawStatus)
+        {
+            case nameof(DeliveryStatus.Pending):
+                status = DeliveryStatus.Pending;
+                return true;
+            case nameof(DeliveryStatus.InFlight):
+                status = DeliveryStatus.InFlight;
+                return true;
+            case nameof(DeliveryStatus.Succeeded):
+                status = DeliveryStatus.Succeeded;
+                return true;
+            case nameof(DeliveryStatus.DeadLettered):
+                status = DeliveryStatus.DeadLettered;
+                return true;
+            case nameof(DeliveryStatus.Cancelled):
+                status = DeliveryStatus.Cancelled;
+                return true;
+            default:
+                status = default;
+                return false;
+        }
+    }
+
     private static async Task<IResult> ListAsync(
         HttpContext context,
         DeliveryQueries queries,
@@ -58,8 +83,7 @@ public static class DeliveriesApi
             parsedStatuses = new List<DeliveryStatus>(status.Length);
             foreach (string rawStatus in status)
             {
-                if (!Enum.TryParse<DeliveryStatus>(rawStatus, ignoreCase: false, out DeliveryStatus parsed)
-                    || !Enum.IsDefined(parsed))
+                if (!TryParseExactDeliveryStatus(rawStatus, out DeliveryStatus parsed))
                 {
                     errors["status"] = ["Status must be one of Pending, InFlight, Succeeded, DeadLettered, or Cancelled."];
                     break;

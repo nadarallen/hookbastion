@@ -232,7 +232,7 @@ sarifdesk's design (independent code, no shared package). Policies: `Publish` (s
 | Key | Default | Notes |
 |---|---|---|
 | `ConnectionStrings__HookBastion` | required | env / user-secrets |
-| `DataProtection__KeysPath` | required outside Development | compose volume `/var/lib/hookbastion/keys` |
+| `DataProtection__KeysPath` | required outside Development | compose volume `/var/lib/hookbastion/keys`; all instances sharing a database must share this folder (an instance that cannot decrypt an endpoint's secret keeps claiming its deliveries and each lease runs out until attempts are used up) |
 | `Ssrf__AllowHttp` | false | demo sets true |
 | `Ssrf__AllowedPorts__*` | 80, 443, 8080, 8443 | |
 | `Ssrf__AllowedCidrs__*` | empty | demo: the compose subnet `172.30.0.0/24`; tests: `127.0.0.1/32` |

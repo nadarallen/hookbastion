@@ -71,23 +71,7 @@ if (workerEnabled)
 {
     builder.Services.AddHostedService<DeliveryWorker>();
 }
-builder.Services.AddHttpClient(DeliveryClient.HttpClientName, client =>
-{
-    client.Timeout = Timeout.InfiniteTimeSpan;
-})
-.ConfigurePrimaryHttpMessageHandler(sp => new SocketsHttpHandler
-{
-    AllowAutoRedirect = false,
-    UseProxy = false,
-    UseCookies = false,
-    AutomaticDecompression = DecompressionMethods.None,
-    ConnectTimeout = TimeSpan.FromSeconds(5),
-    MaxResponseHeadersLength = 16,
-    PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-    ActivityHeadersPropagator = null,
-    ConnectCallback = sp.GetRequiredService<PinnedConnectionFactory>().ConnectAsync,
-})
-.RemoveAllLoggers();
+builder.Services.AddDeliveryHttpClient();
 builder.Services.AddApiKeyAuth();
 builder.Services.AddHookBastionRateLimiting();
 builder.Services.AddSingleton<AuthFailureLimiter>();

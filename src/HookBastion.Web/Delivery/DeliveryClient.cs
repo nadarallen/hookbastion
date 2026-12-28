@@ -359,7 +359,14 @@ public sealed class DeliveryClient(
         foreach (Rune rune in decoded.EnumerateRunes())
         {
             int val = rune.Value;
-            if (val < 0x20 || val == 0x7F || (val >= 0x202A && val <= 0x202E) || (val >= 0x2066 && val <= 0x2069))
+            if (val < 0x20
+                || val == 0x7F
+                || (val >= 0x80 && val <= 0x9F)
+                || val == 0x061C
+                || val == 0x200E
+                || val == 0x200F
+                || (val >= 0x202A && val <= 0x202E)
+                || (val >= 0x2066 && val <= 0x2069))
             {
                 sb.Append(' ');
             }

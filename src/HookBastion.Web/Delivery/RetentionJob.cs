@@ -52,7 +52,9 @@ public sealed class RetentionJob(
             HookBastionDbContext db = scope.ServiceProvider.GetRequiredService<HookBastionDbContext>();
 
             int deleted = await db.Deliveries
-                .Where(d => (d.Status == DeliveryStatus.Succeeded || d.Status == DeliveryStatus.DeadLettered)
+                .Where(d => (d.Status == DeliveryStatus.Succeeded
+                        || d.Status == DeliveryStatus.DeadLettered
+                        || d.Status == DeliveryStatus.Cancelled)
                     && d.CompletedAt != null
                     && d.CompletedAt < cutoff)
                 .OrderBy(d => d.Id)

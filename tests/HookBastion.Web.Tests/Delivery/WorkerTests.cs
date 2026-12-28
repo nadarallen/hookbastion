@@ -164,6 +164,8 @@ public sealed class WorkerTests(PostgresFixture postgres) : IAsyncLifetime
         Guid endpointId = Guid.CreateVersion7();
         Guid apiKeyId = Guid.CreateVersion7();
 
+        Guid oldCancelledMsgId = Guid.CreateVersion7();
+        Guid recentCancelledMsgId = Guid.CreateVersion7();
         await using (HookBastionDbContext db = postgres.CreateContext())
         {
             db.ApiKeys.Add(new ApiKey
@@ -212,6 +214,50 @@ public sealed class WorkerTests(PostgresFixture postgres) : IAsyncLifetime
                     CreatedAt = oldTime,
                 });
 
+            db.Messages.AddRange(
+                new Message
+                {
+                    Id = oldCancelledMsgId,
+                    ApiKeyId = apiKeyId,
+                    EventType = "order.created",
+                    Body = "{}"u8.ToArray(),
+                    RequestSha256 = new byte[32],
+                    CreatedAt = oldTime,
+                },
+                new Message
+                {
+                    Id = recentCancelledMsgId,
+                    ApiKeyId = apiKeyId,
+                    EventType = "order.created",
+                    Body = "{}"u8.ToArray(),
+                    RequestSha256 = new byte[32],
+                    CreatedAt = recentTime,
+                });
+
+            db.Deliveries.AddRange(
+                new DeliveryEntity
+                {
+                    Id = Guid.CreateVersion7(),
+                    MessageId = oldCancelledMsgId,
+                    EndpointId = endpointId,
+                    Status = DeliveryStatus.Cancelled,
+                    AttemptCount = 0,
+                    NextAttemptAt = oldTime,
+                    CreatedAt = oldTime,
+                    CompletedAt = oldTime,
+                },
+                new DeliveryEntity
+                {
+                    Id = Guid.CreateVersion7(),
+                    MessageId = recentCancelledMsgId,
+                    EndpointId = endpointId,
+                    Status = DeliveryStatus.Cancelled,
+                    AttemptCount = 0,
+                    NextAttemptAt = recentTime,
+                    CreatedAt = recentTime,
+                    CompletedAt = recentTime,
+                });
+
             await db.SaveChangesAsync(ct);
         }
 
@@ -222,11 +268,14 @@ public sealed class WorkerTests(PostgresFixture postgres) : IAsyncLifetime
         RetentionJob job = new(sp.GetRequiredService<IServiceScopeFactory>(), new RetentionOptions { Days = 7 }, fakeTime);
         int deleted = await job.RunOnceAsync(ct);
 
-        Assert.True(deleted >= 2);
+        Assert.True(deleted >= 4);
 
         await using (HookBastionDbContext db = postgres.CreateContext())
         {
             Assert.False(await db.Messages.AnyAsync(m => m.Id == oldMsgId, ct));
+            Assert.False(await db.Messages.AnyAsync(m => m.Id == oldCancelledMsgId, ct));
+            Assert.True(await db.Messages.AnyAsync(m => m.Id == recentCancelledMsgId, ct));
+            Assert.True(await db.Deliveries.AnyAsync(d => d.MessageId == recentCancelledMsgId, ct));
             Assert.True(await db.Messages.AnyAsync(m => m.Id == pendingMsgId, ct));
             Assert.True(await db.Deliveries.AnyAsync(d => d.MessageId == pendingMsgId, ct));
         }

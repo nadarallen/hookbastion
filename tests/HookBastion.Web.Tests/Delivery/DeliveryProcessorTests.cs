@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using HookBastion.Core.Delivery;
@@ -859,5 +860,59 @@ public sealed class DeliveryProcessorTests(PostgresFixture postgres) : IClassFix
             Assert.DoesNotContain("/secret-path", value, StringComparison.Ordinal);
             Assert.DoesNotContain("token=abc", value, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public async Task DnsRebinding_EndpointAcceptedThenPrivate_DeadLetteredWithoutConnection()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await postgres.ResetAsync();
+
+        int receiverRequests = 0;
+        await using TestReceiver receiver = await TestReceiver.StartAsync(ctx =>
+        {
+            Interlocked.Increment(ref receiverRequests);
+            ctx.Response.StatusCode = 200;
+            return Task.CompletedTask;
+        }, ct: ct);
+
+        await using HookBastionFactory factory = CreateFactory(postgres.ConnectionString, receiver.Port);
+        factory.Dns.MapSequence("rebind.test", [IPAddress.Loopback], [IPAddress.Parse("10.0.0.5")]);
+
+        string rawKey = await TestKeys.CreateKeyAsync(factory, KeyScope.Admin);
+        using HttpClient apiClient = factory.CreateClient();
+        apiClient.DefaultRequestHeaders.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", rawKey);
+
+        using HttpResponseMessage regResponse = await apiClient.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = $"http://rebind.test:{receiver.Port}/hooks", eventTypes = OrderCreated },
+            ct);
+        Assert.Equal(HttpStatusCode.Created, regResponse.StatusCode);
+
+        string publishKey = await TestKeys.CreateKeyAsync(factory, KeyScope.Publish);
+        apiClient.DefaultRequestHeaders.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", publishKey);
+
+        using HttpResponseMessage msgResponse = await apiClient.PostAsJsonAsync(
+            "/api/v1/messages",
+            new { eventType = "order.created", payload = new { ok = true } },
+            ct);
+        Assert.Equal(HttpStatusCode.Accepted, msgResponse.StatusCode);
+
+        DeliveryProcessor processor = CreateProcessor(factory);
+        await processor.RunOnceAsync(ct);
+
+        await using (AsyncServiceScope scope = factory.Services.CreateAsyncScope())
+        {
+            HookBastionDbContext db = scope.ServiceProvider.GetRequiredService<HookBastionDbContext>();
+            DeliveryEntity delivery = await db.Deliveries.SingleAsync(ct);
+            Assert.Equal(DeliveryStatus.DeadLettered, delivery.Status);
+
+            DeliveryAttempt attempt = await db.DeliveryAttempts.SingleAsync(a => a.DeliveryId == delivery.Id, ct);
+            Assert.Equal(AttemptOutcome.SsrfBlocked, attempt.Outcome);
+        }
+
+        Assert.Equal(0, Volatile.Read(ref receiverRequests));
     }
 }

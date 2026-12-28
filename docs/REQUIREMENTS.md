@@ -18,7 +18,7 @@ _Priority: **M** = must (v1), **S** = should, **C** = could (stretch)._
 | FR-010 | Replay a dead-lettered delivery on request. | M | research feature 7 |
 | FR-011 | Send a `hookbastion.ping` test event to one endpoint on request. | S | architect (demo) |
 | FR-012 | Admin commands: `migrate`, `keys create`, `keys list`, `keys revoke`. | M | architect |
-| FR-013 | Purge succeeded and dead-lettered deliveries, their attempts, and messages older than `Retention:Days` (default 7). | S | architect |
+| FR-013 | Purge succeeded, dead-lettered and cancelled deliveries, their attempts, and messages older than `Retention:Days` (default 7). | S | architect |
 | FR-014 | A demo receiver sample that verifies signatures and timestamp tolerance, dedupes on `webhook-id`, and can fail the first N attempts. | M | critique §4 operability |
 | FR-015 | OpenAPI document at `/openapi/v1.json`. | S | architect |
 

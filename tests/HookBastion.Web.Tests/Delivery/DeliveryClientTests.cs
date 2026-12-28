@@ -123,63 +123,62 @@ public sealed class DeliveryClientTests
     }
 
     [Fact]
-    [Trait("Category", "Integration")]
     public async Task Send_DnsRebinding_SecondResolutionPrivate_Blocked()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
-        string? connectionString = Environment.GetEnvironmentVariable("HOOKBASTION_TEST_DB");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            // Coordinator runs integration tests with PostgresFixture; unit-only runs without DB still exercise connect-time rebinding below.
-            FakeDnsResolver unitDns = new();
-            unitDns.MapSequence("rebind.test", [IPAddress.Loopback], [IPAddress.Parse("10.0.0.5")]);
-            using ServiceProvider unitSp = BuildServices(unitDns, 8080);
-            IpPolicy ipPolicy = unitSp.GetRequiredService<IpPolicy>();
-            IReadOnlyList<IPAddress> first = await unitDns.ResolveAsync("rebind.test", ct);
-            Assert.True(ipPolicy.Evaluate(first[0]).Allowed);
+        FakeDnsResolver dns = new();
+        dns.MapSequence("rebind.test", [IPAddress.Loopback], [IPAddress.Parse("10.0.0.5")]);
+        using ServiceProvider sp = BuildServices(dns, 8080);
+        IpPolicy ipPolicy = sp.GetRequiredService<IpPolicy>();
+        IReadOnlyList<IPAddress> first = await dns.ResolveAsync("rebind.test", ct);
+        Assert.True(ipPolicy.Evaluate(first[0]).Allowed);
 
-            DeliveryClient unitClient = unitSp.GetRequiredService<DeliveryClient>();
-            DeliveryAttemptResult unitResult = await unitClient.SendAsync(
-                "http://rebind.test:8080/hooks",
-                RandomNumberGenerator.GetBytes(32),
-                "msg_rebind",
-                "{}"u8.ToArray(),
-                ct);
-            Assert.Equal(AttemptOutcome.SsrfBlocked, unitResult.Outcome);
-            return;
-        }
-
-        await using PostgresFixture postgres = new();
-        await postgres.InitializeAsync();
-        await postgres.ResetAsync();
-
-        await using HookBastionFactory factory = new(connectionString, new Dictionary<string, string>
-        {
-            ["Ssrf:AllowHttp"] = "true",
-            ["Ssrf:AllowedCidrs:0"] = "127.0.0.1/32",
-        });
-
-        factory.Dns.MapSequence("rebind.test", [IPAddress.Loopback], [IPAddress.Parse("10.0.0.5")]);
-        string rawKey = await TestKeys.CreateKeyAsync(factory, KeyScope.Admin);
-        using HttpClient apiClient = factory.CreateClient();
-        apiClient.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", rawKey);
-
-        using HttpResponseMessage regResponse = await apiClient.PostAsJsonAsync(
-            "/api/v1/endpoints",
-            new { url = "http://rebind.test:8080/hooks", events = OrderCreated },
-            ct);
-        Assert.Equal(HttpStatusCode.Created, regResponse.StatusCode);
-
-        DeliveryClient client = factory.Services.GetRequiredService<DeliveryClient>();
+        DeliveryClient client = sp.GetRequiredService<DeliveryClient>();
         DeliveryAttemptResult result = await client.SendAsync(
             "http://rebind.test:8080/hooks",
             RandomNumberGenerator.GetBytes(32),
             "msg_rebind",
             "{}"u8.ToArray(),
             ct);
-
         Assert.Equal(AttemptOutcome.SsrfBlocked, result.Outcome);
-        Assert.False(result.Retryable);
+    }
+
+    [Fact]
+    public async Task Send_TwiceToSameHost_ResolvesAndChecksEachTime()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        int requests = 0;
+        await using TestReceiver receiver = await TestReceiver.StartAsync(ctx =>
+        {
+            Interlocked.Increment(ref requests);
+            ctx.Response.StatusCode = 200;
+            return Task.CompletedTask;
+        }, ct: ct);
+
+        FakeDnsResolver dns = new();
+        dns.MapSequence("rebind.test", [IPAddress.Loopback], [IPAddress.Parse("10.0.0.5")]);
+        using ServiceProvider sp = BuildServices(dns, receiver.Port);
+        DeliveryClient client = sp.GetRequiredService<DeliveryClient>();
+
+        DeliveryAttemptResult first = await client.SendAsync(
+            $"http://rebind.test:{receiver.Port}/hook",
+            RandomNumberGenerator.GetBytes(32),
+            "msg_twice_1",
+            "{}"u8.ToArray(),
+            ct);
+
+        Assert.Equal(AttemptOutcome.Success, first.Outcome);
+        Assert.Equal("127.0.0.1", first.ResolvedIp);
+
+        DeliveryAttemptResult second = await client.SendAsync(
+            $"http://rebind.test:{receiver.Port}/hook",
+            RandomNumberGenerator.GetBytes(32),
+            "msg_twice_2",
+            "{}"u8.ToArray(),
+            ct);
+
+        Assert.Equal(AttemptOutcome.SsrfBlocked, second.Outcome);
+        Assert.Equal(1, Volatile.Read(ref requests));
     }
 
     [Fact]
@@ -411,7 +410,7 @@ public sealed class DeliveryClientTests
         await using TestReceiver receiver = await TestReceiver.StartAsync(async ctx =>
         {
             ctx.Response.StatusCode = 200;
-            await ctx.Response.WriteAsync("hello\0\u001b\r\n\tworld\u202E", ct);
+            await ctx.Response.WriteAsync("hello\0\u001b\r\n\tworld\u202E\u0085\u009F\u061C\u200E\u200F", ct);
         }, ct: ct);
 
         FakeDnsResolver dns = new();
@@ -427,7 +426,7 @@ public sealed class DeliveryClientTests
             ct);
 
         Assert.Equal(AttemptOutcome.Success, result.Outcome);
-        Assert.Equal("hello     world ", result.ResponseSnippet);
+        Assert.Equal("hello     world      ", result.ResponseSnippet);
     }
 
     [Fact]
@@ -715,23 +714,7 @@ public sealed class DeliveryClientTests
         services.AddSingleton(time ?? TimeProvider.System);
         services.AddSingleton<PinnedConnectionFactory>();
         services.AddSingleton<DeliveryClient>();
-        services.AddHttpClient(DeliveryClient.HttpClientName, client =>
-        {
-            client.Timeout = Timeout.InfiniteTimeSpan;
-        })
-        .ConfigurePrimaryHttpMessageHandler(sp => new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,
-            UseProxy = false,
-            UseCookies = false,
-            AutomaticDecompression = DecompressionMethods.None,
-            ConnectTimeout = TimeSpan.FromSeconds(5),
-            MaxResponseHeadersLength = 16,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-            ActivityHeadersPropagator = null,
-            ConnectCallback = sp.GetRequiredService<PinnedConnectionFactory>().ConnectAsync,
-        })
-        .RemoveAllLoggers();
+        services.AddDeliveryHttpClient();
 
         return services.BuildServiceProvider();
     }

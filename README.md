@@ -15,6 +15,10 @@ SSRF-safe, signed, retrying webhook delivery service on ASP.NET Core 10 and Post
 - Test: `dotnet test`
 - Run: `dotnet run --project src/HookBastion.Web`
 
+## Configuration
+
+- `DataProtection__KeysPath`: required outside Development. All instances that share a database must share this folder; an instance that cannot decrypt an endpoint's secret keeps claiming its deliveries, and each lease runs out until the attempts are used up.
+
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md)

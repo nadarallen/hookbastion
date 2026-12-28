@@ -3,10 +3,10 @@
 _Owner: coordinator. Read this first in every session. Detail goes in linked files; keep this one short._
 
 ## Handoff
-- **Goal right now:** M2 is finished on `t3/hookbastion-m1` (local). M3 (delivery engine) is next.
-- **State:** M2-01 to M2-05 built and reviewed. Review verdict: PASS WITH FIXES (`docs/progress/reviews/m2-qa.md`); its finding and four more points found while checking are fixed in `7f9fc4b`. That fix had tests but no second review.
-- **Last verified state:** at `7f9fc4b`, 2026-12-28: `dotnet build -warnaserror`, `dotnet format --verify-no-changes`, 243 core tests and 156 web tests (PostgreSQL in Docker) pass. UNVERIFIED: GitHub CI.
-- **Next action:** M3-01, after the user's go-ahead for that day's work.
+- **Goal right now:** M3 (delivery engine and demo receiver) implementation is complete; ready for security QA review.
+- **State:** M3-01 to M3-04 implemented.
+- **Last verified state:** UNVERIFIED in sandbox (`dotnet build` exited 143 / no Docker); coordinator runs full `A-NET` check.
+- **Next action:** security review (`docs/progress/reviews/m3-security.md`).
 - **Follow-ups:** For M3, keep `System.Net.Http.HttpClient` logs from exporting full URLs (SEC-007), and let `attempt_no` go on from the highest number after a replay. A ping to a disabled endpoint is sent; the contract does not say.
 - **Blockers:**
   1. RESOLVED: .NET 10 SDK 10.0.405 installed user-locally in ~/.dotnet (user approved D1, 2026-12-16).
@@ -26,7 +26,7 @@ See `docs/plans/IMPLEMENTATION_PLAN.md` → Open decisions (D1 SDK install, D2 b
 | M0 | Skeleton, host baseline, CI (M0-01..03) | implementation (Antigravity) | per plan | done | merged to main (PR #1) |
 | M1 | Core: SSRF policy, signing, backoff, keys (M1-01..05) | implementation (Antigravity) | per plan | done | t3/hookbastion-m1 |
 | M2 | Persistence, auth, API (M2-01..05) | implementation (Antigravity) | per plan | done | t3/hookbastion-m1 |
-| M3 | Delivery engine and demo receiver (M3-01..04) | implementation (Antigravity) | per plan | todo | — |
+| M3 | Delivery engine and demo receiver (M3-01..04) | implementation (Antigravity) | per plan | review | — |
 | M4 | Demo, README, LEARNING.md, final QA (M4-01..06) | implementation; M4-05 user | per plan | todo | — |
 
 Status values: todo · in progress · review · done · blocked · pending user approval

@@ -194,7 +194,7 @@ Estimated effort: M0 1.5 days, M1 3 days, M2 3 days, M3 3.5 days, M4 2.5 days â‰
 - Tests: `Worker_DeliversPublishedMessage`; `Worker_ExceptionInRunOnce_ContinuesLooping` (fake processor throws once); `Worker_Stop_CompletesWithinTimeout`; `Retention_DeletesOldCompleted_KeepsPending`; `Metrics_AttemptCounterIncrementsWithOutcomeTag` (`MeterListener`); `Ready_WorkerStalled_503`; `Throughput_1000Deliveries_TwoWorkers` (`[Trait("Category","Perf")]`, logs duration; asserts < 180 s).
 - Acceptance: `A-NET`.
 
-### [ ] M3-04 Demo receiver sample
+### [x] M3-04 Demo receiver sample
 - Requirements: FR-014.
 - Files: `samples/HookBastion.DemoReceiver/**`, `tests/HookBastion.Web.Tests/Samples/DemoReceiverTests.cs`.
 - Behaviour: `POST /webhooks` verifies with `WebhookVerifier` (secret from env `Receiver__Secret` or from a file path `Receiver__SecretFile`, never logged), 5-minute tolerance, in-memory dedupe on `webhook-id`, logs `type` and `webhook-id` only; `Receiver__FailFirst=N` returns 503 for the first N attempts of each `webhook-id`; `POST /webhooks/reject` always returns 400 (to demo dead-letter). Bad signature â†’ 401.

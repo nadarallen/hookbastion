@@ -1,7 +1,15 @@
-WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
+namespace HookBastion.DemoReceiver;
 
-WebApplication app = builder.Build();
-
-app.MapGet("/", () => Results.Ok("HookBastion DemoReceiver"));
-
-app.Run();
+/// <summary>
+/// Entry point for the HookBastion demo webhook receiver.
+/// </summary>
+public static class Program
+{
+    /// <summary>
+    /// Starts the demo receiver web application.
+    /// </summary>
+    public static void Main(string[] args)
+    {
+        DemoReceiverApp.Build(args).Run();
+    }
+}

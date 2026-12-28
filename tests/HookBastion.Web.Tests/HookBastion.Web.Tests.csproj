@@ -15,5 +15,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\HookBastion.Web\HookBastion.Web.csproj" />
+    <ProjectReference Include="..\..\samples\HookBastion.DemoReceiver\HookBastion.DemoReceiver.csproj" />
   </ItemGroup>
 </Project>

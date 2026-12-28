@@ -3,10 +3,10 @@
 _Owner: coordinator. Read this first in every session. Detail goes in linked files; keep this one short._
 
 ## Handoff
-- **Goal right now:** M0 merged to main in PR #1; M1-01 to M1-05 built on `t3/hookbastion-m1`.
-- **State:** M1-01 to M1-05 done; awaiting M1 exit gate (coverage check and security review).
-- **Last verified state:** M1-05 built with 0 warnings and all unit tests passing; branch coverage tests for `Ssrf/` and `Signing/` added.
-- **Next action:** M1 security review (`docs/progress/reviews/m1-security.md`) and branch coverage check for `Ssrf/` and `Signing/`.
+- **Goal right now:** M2-01 to M2-05 implemented; awaiting M2 QA review and integration test run.
+- **State:** M2-05 done; M2 in review.
+- **Last verified state:** `dotnet build --no-restore -m:1` (0 warnings, 0 errors); `dotnet test tests/HookBastion.Core.Tests --no-build -m:1` (243/243 passed). `HookBastion.Web.Tests` is UNVERIFIED in this sandbox (no Docker).
+- **Next action:** Coordinator runs `A-NET` (including `HookBastion.Web.Tests`) and QA review (`docs/progress/reviews/m2-qa.md`).
 - **Follow-ups:** `bad-request` is used for 4xx statuses that `API_CONTRACTS.md` section 2 does not list; add it there or replace it in M2. For M3, keep `System.Net.Http.HttpClient` logs from exporting full URLs (SEC-007).
 - **Blockers:**
   1. RESOLVED: .NET 10 SDK 10.0.405 installed user-locally in ~/.dotnet (user approved D1, 2026-12-16).
@@ -24,8 +24,8 @@ See `docs/plans/IMPLEMENTATION_PLAN.md` → Open decisions (D1 SDK install, D2 b
 | T-003 | Architecture, contracts, ADR 0001, plan, AGENTS.md | architect | docs/ARCHITECTURE.md, docs/API_CONTRACTS.md, docs/decisions/, docs/plans/, AGENTS.md | done (ADR Accepted) | uncommitted |
 | T-004 | User approvals D1–D3 | user | — | done | 2026-12-24 |
 | M0 | Skeleton, host baseline, CI (M0-01..03) | implementation (Antigravity) | per plan | done | merged to main (PR #1) |
-| M1 | Core: SSRF policy, signing, backoff, keys (M1-01..05) | implementation (Antigravity) | per plan | review | t3/hookbastion-m1 |
-| M2 | Persistence, auth, API (M2-01..05) | implementation (Antigravity) | per plan | todo | — |
+| M1 | Core: SSRF policy, signing, backoff, keys (M1-01..05) | implementation (Antigravity) | per plan | done | t3/hookbastion-m1 |
+| M2 | Persistence, auth, API (M2-01..05) | implementation (Antigravity) | per plan | review | — |
 | M3 | Delivery engine and demo receiver (M3-01..04) | implementation (Antigravity) | per plan | todo | — |
 | M4 | Demo, README, LEARNING.md, final QA (M4-01..06) | implementation; M4-05 user | per plan | todo | — |
 
@@ -39,3 +39,17 @@ Status values: todo · in progress · review · done · blocked · pending user 
 | ID | Task | Result |
 |---|---|---|
 | T-002 | Research + critique | picks approved by the user 2026-12-16 |
+
+## M2 contract coverage
+All `(route, status, code)` pairs from `docs/API_CONTRACTS.md` sections 2 and 3 are exercised in `ContractCoverageTests.RouteError_MatchesContract`:
+- `POST /api/v1/endpoints`: 400 `validation-failed`, 401 `unauthenticated`, 403 `forbidden`, 409 `limit-reached`
+- `GET /api/v1/endpoints`: 401 `unauthenticated`, 403 `forbidden`
+- `GET /api/v1/endpoints/{id}`: 401 `unauthenticated`, 403 `forbidden`, 404 `not-found`
+- `PATCH /api/v1/endpoints/{id}`: 400 `validation-failed`, 401 `unauthenticated`, 403 `forbidden`, 404 `not-found`
+- `DELETE /api/v1/endpoints/{id}`: 401 `unauthenticated`, 403 `forbidden`, 404 `not-found`
+- `POST /api/v1/endpoints/{id}/test`: 401 `unauthenticated`, 403 `forbidden`, 404 `not-found`
+- `POST /api/v1/messages`: 400 `invalid-payload`, 401 `unauthenticated`, 403 `forbidden`, 413 `payload-too-large`, 415 `unsupported-media-type`, 422 `idempotency-key-reused`, 429 `rate-limited`
+- `GET /api/v1/messages/{id}`: 401 `unauthenticated`, 403 `forbidden`, 404 `not-found`
+- `GET /api/v1/deliveries`: 400 `validation-failed`, 401 `unauthenticated`, 403 `forbidden`
+- `GET /api/v1/deliveries/{id}`: 401 `unauthenticated`, 403 `forbidden`, 404 `not-found`
+- `POST /api/v1/deliveries/{id}/replay`: 401 `unauthenticated`, 403 `forbidden`, 404 `not-found`, 409 `invalid-state`

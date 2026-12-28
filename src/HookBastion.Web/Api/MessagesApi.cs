@@ -28,13 +28,42 @@ public static partial class MessagesApi
     /// </summary>
     public static RouteGroupBuilder MapMessageRoutes(this RouteGroupBuilder apiGroup)
     {
-        RouteGroupBuilder group = apiGroup.MapGroup("/messages")
-            .RequireAuthorization(ScopePolicies.Publish)
-            .RequireRateLimiting(RateLimiting.Publish);
+        RouteGroupBuilder group = apiGroup.MapGroup("/messages");
 
-        group.MapPost("/", PublishAsync);
+        group.MapPost("/", PublishAsync)
+            .RequireAuthorization(ScopePolicies.Publish)
+            .RequireRateLimiting(RateLimiting.Publish)
+            .Produces<PublishResultResponse>(StatusCodes.Status202Accepted)
+            .Produces<PublishResultResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
+            .ProducesProblem(StatusCodes.Status415UnsupportedMediaType)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
+            .ProducesProblem(StatusCodes.Status429TooManyRequests);
+
+        group.MapGet("/{id:guid}", GetAsync)
+            .RequireAuthorization(ScopePolicies.Admin)
+            .RequireRateLimiting(RateLimiting.Admin)
+            .Produces<MessageResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound);
 
         return group;
+    }
+
+    private static async Task<IResult> GetAsync(
+        HttpContext context,
+        Guid id,
+        DeliveryQueries queries,
+        CancellationToken ct)
+    {
+        MessageResponse? message = await queries.GetMessageAsync(id, ct);
+        return message is null
+            ? Problems.CreateProblemResult(context, StatusCodes.Status404NotFound, "not-found")
+            : Results.Ok(message);
     }
 
     private static async Task<IResult> PublishAsync(

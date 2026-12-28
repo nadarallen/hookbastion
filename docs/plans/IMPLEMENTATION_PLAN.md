@@ -160,7 +160,7 @@ Estimated effort: M0 1.5 days, M1 3 days, M2 3 days, M3 3.5 days, M4 2.5 days â‰
 - Tests: `Publish_TwoSubscribers_202TwoDeliveries`; `Publish_WildcardAndExactSubscribers_BothGetIt`; `Publish_DisabledEndpoint_NoDelivery`; `Publish_NoSubscribers_202Empty`; `Publish_SameKeySameBody_200SameResult`; `Publish_SameKeyDifferentBody_422`; `Publish_SameKeyConcurrent_OneMessage` (`Task.WhenAll` Ã— 5); `Publish_DifferentApiKeysSameIdempotencyKey_TwoMessages`; `Publish_PayloadArray_400`; `Publish_Depth65_400`; `Publish_257KiB_413`; `Publish_TextPlain_415`; `Publish_StoredBody_IsExactEnvelopeBytes`.
 - Acceptance: `A-NET`.
 
-### [ ] M2-05 Message and delivery queries, replay, ping, OpenAPI
+### [x] M2-05 Message and delivery queries, replay, ping, OpenAPI
 - Requirements: FR-009..011, FR-015.
 - Files: `src/HookBastion.Web/Api/DeliveriesApi.cs`, `src/HookBastion.Web/Api/MessagesApi.cs`, `src/HookBastion.Web/Application/DeliveryQueries.cs`, `src/HookBastion.Web/Api/EndpointsApi.cs` (ping route), `src/HookBastion.Web/Program.cs`, `tests/HookBastion.Web.Tests/Api/DeliveriesTests.cs`.
 - Tests: `Deliveries_FilterByStatus`; `DeliveryDetail_AttemptsOldestFirst` (seed attempts directly); `Replay_DeadLettered_202ResetsAttemptsKeepsHistory`; `Replay_Succeeded_409`; `Ping_CreatesDeliveryOnlyForThatEndpoint`; `Message_DoesNotReturnBody`; `OpenApi_ListsAllV1Routes` (excluding the reserved `/stats`).

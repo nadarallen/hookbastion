@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Net.Http.Headers;
+using System.Security.Claims;
 using System.Text.Json;
 using HookBastion.Web.Application;
 using HookBastion.Web.Auth;
@@ -22,11 +23,37 @@ public static class EndpointsApi
             .RequireAuthorization(ScopePolicies.Admin)
             .RequireRateLimiting(RateLimiting.Admin);
 
-        group.MapPost("/", CreateAsync);
-        group.MapGet("/", ListAsync);
-        group.MapGet("/{id:guid}", GetAsync);
-        group.MapPatch("/{id:guid}", PatchAsync);
-        group.MapDelete("/{id:guid}", DeleteAsync);
+        group.MapPost("/", CreateAsync)
+            .Produces<EndpointCreatedResponse>(StatusCodes.Status201Created)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+        group.MapGet("/", ListAsync)
+            .Produces<PageResponse<EndpointResponse>>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden);
+        group.MapGet("/{id:guid}", GetAsync)
+            .Produces<EndpointResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+        group.MapPatch("/{id:guid}", PatchAsync)
+            .Produces<EndpointResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+        group.MapDelete("/{id:guid}", DeleteAsync)
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+        group.MapPost("/{id:guid}/test", PingAsync)
+            .Produces<PublishResultResponse>(StatusCodes.Status202Accepted)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound);
 
         return group;
     }
@@ -320,6 +347,27 @@ public static class EndpointsApi
         return result.IsSuccess
             ? Results.NoContent()
             : Problems.CreateProblemResult(context, result.StatusCode, result.ErrorCode, result.Detail);
+    }
+
+    private static async Task<IResult> PingAsync(
+        Guid id,
+        HttpContext context,
+        PublishService publishService,
+        CancellationToken ct)
+    {
+        string? keyIdRaw = context.User.FindFirstValue(ApiKeyAuthenticationHandler.KeyUidClaim);
+        if (!Guid.TryParse(keyIdRaw, out Guid apiKeyId))
+        {
+            return Problems.CreateProblemResult(context, StatusCodes.Status401Unauthorized, "unauthenticated");
+        }
+
+        EndpointService.ServiceResult<PublishResultResponse> result = await publishService.PingAsync(id, apiKeyId, ct);
+        if (!result.IsSuccess)
+        {
+            return Problems.CreateProblemResult(context, result.StatusCode, result.ErrorCode, result.Detail);
+        }
+
+        return Results.Json(result.Value, statusCode: StatusCodes.Status202Accepted);
     }
 
     private static async Task<(JsonDocument? Document, IResult? Error)> ReadJsonBodyAsync(

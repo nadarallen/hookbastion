@@ -129,6 +129,66 @@ public sealed class PublishService(
             StatusCodes.Status202Accepted);
     }
 
+    /// <summary>
+    /// Sends a <c>hookbastion.ping</c> test event to a single non-deleted endpoint.
+    /// </summary>
+    public async Task<EndpointService.ServiceResult<PublishResultResponse>> PingAsync(
+        Guid endpointId,
+        Guid apiKeyId,
+        CancellationToken ct)
+    {
+        bool exists = await db.Endpoints
+            .AsNoTracking()
+            .AnyAsync(e => e.Id == endpointId && e.DeletedAt == null, ct);
+
+        if (!exists)
+        {
+            return new EndpointService.ServiceResult<PublishResultResponse>(
+                null,
+                StatusCodes.Status404NotFound,
+                "not-found");
+        }
+
+        const string pingEventType = "hookbastion.ping";
+        DateTimeOffset now = timeProvider.GetUtcNow();
+        byte[] payloadBytes = JsonSerializer.SerializeToUtf8Bytes(new { endpointId });
+        using JsonDocument payloadDoc = JsonDocument.Parse(payloadBytes);
+        byte[] envelopeBytes = BuildEnvelope(pingEventType, now, payloadDoc.RootElement);
+        byte[] requestSha256 = SHA256.HashData(payloadBytes);
+
+        Guid messageId = Guid.CreateVersion7();
+        Guid deliveryId = Guid.CreateVersion7();
+
+        db.Messages.Add(new Message
+        {
+            Id = messageId,
+            EventType = pingEventType,
+            Body = envelopeBytes,
+            ApiKeyId = apiKeyId,
+            IdempotencyKey = null,
+            RequestSha256 = requestSha256,
+            CreatedAt = now,
+        });
+
+        db.Deliveries.Add(new DeliveryEntity
+        {
+            Id = deliveryId,
+            MessageId = messageId,
+            EndpointId = endpointId,
+            Status = DeliveryStatus.Pending,
+            AttemptCount = 0,
+            NextAttemptAt = now,
+            ReplayCount = 0,
+            CreatedAt = now,
+        });
+
+        await db.SaveChangesAsync(ct);
+
+        return new EndpointService.ServiceResult<PublishResultResponse>(
+            new PublishResultResponse(messageId, [new PublishDeliveryResponse(deliveryId, endpointId)]),
+            StatusCodes.Status202Accepted);
+    }
+
     private async Task<EndpointService.ServiceResult<PublishResultResponse>?> TryGetIdempotentResultAsync(
         Guid apiKeyId,
         string idempotencyKey,

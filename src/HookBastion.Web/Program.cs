@@ -27,7 +27,26 @@ builder.Services.AddSingleton<SecretProtector>();
 builder.Services.AddScoped<KeyService>();
 builder.Services.AddScoped<EndpointService>();
 builder.Services.AddScoped<PublishService>();
+builder.Services.AddScoped<DeliveryQueries>();
 builder.Services.AddSingleton<IDnsResolver, SystemDnsResolver>();
+builder.Services.AddOpenApi("v1", options =>
+{
+    options.AddDocumentTransformer((document, _, _) =>
+    {
+        document.Info.Title = "HookBastion API";
+        document.Info.Version = "v1";
+        document.Components ??= new Microsoft.OpenApi.OpenApiComponents();
+        document.Components.SecuritySchemes ??= new Dictionary<string, Microsoft.OpenApi.IOpenApiSecurityScheme>();
+        document.Components.SecuritySchemes["Bearer"] = new Microsoft.OpenApi.OpenApiSecurityScheme
+        {
+            Type = Microsoft.OpenApi.SecuritySchemeType.Http,
+            Scheme = "bearer",
+            BearerFormat = "API Key",
+            Description = "API key passed as Authorization: Bearer hb_...",
+        };
+        return Task.CompletedTask;
+    });
+});
 
 SsrfOptions ssrfOptions = builder.Configuration.GetSection("Ssrf").Get<SsrfOptions>() ?? new SsrfOptions();
 builder.Services.AddSingleton(ssrfOptions);
@@ -119,10 +138,12 @@ app.UseRateLimiter();
 
 app.MapGet("/health/live", () => Results.Ok());
 app.MapHealthChecks("/health/ready");
+app.MapOpenApi("/openapi/v1.json");
 
 RouteGroupBuilder api = app.MapGroup("/api/v1").RequireAuthorization();
 api.MapEndpointRoutes();
 api.MapMessageRoutes();
+api.MapDeliveryRoutes();
 
 app.Run();
 return 0;

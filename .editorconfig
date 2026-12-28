@@ -12,3 +12,7 @@ trim_trailing_whitespace = true
 csharp_style_namespace_declarations = file_scoped:suggestion
 csharp_prefer_braces = true:suggestion
 dotnet_sort_system_directives_first = true
+
+[**/Migrations/*.cs]
+generated_code = true
+dotnet_diagnostic.CS1591.severity = none

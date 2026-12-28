@@ -5,7 +5,7 @@ _Owner: coordinator. Read this first in every session. Detail goes in linked fil
 ## Handoff
 - **Goal right now:** M3 is built and reviewed on `t3/hookbastion-m1` (local); M4 is next.
 - **State:** M3-01 to M3-04 done, review verdict PASS plus the coordinator's own findings, all fixed in this commit, which itself had no second review.
-- **Last verified state:** the coordinator fills this in.
+- **Last verified state:** at `810a85a`, 2026-12-29: `dotnet build -warnaserror`, `dotnet format --verify-no-changes`, 243 core tests and 221 web tests (PostgreSQL in Docker) pass. Five protections were switched off one at a time (address check at connect, address check on redirects, lease token, automatic redirects, fresh connections); tests now fail for each. UNVERIFIED: GitHub CI.
 - **Next action:** M4-01 after the user's go-ahead.
 - **Follow-ups:** For M3, keep `System.Net.Http.HttpClient` logs from exporting full URLs (SEC-007), and let `attempt_no` go on from the highest number after a replay. A ping to a disabled endpoint is sent; the contract does not say.
 - **Blockers:**

@@ -1,3 +1,4 @@
+using HookBastion.Web.Delivery;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -16,6 +17,9 @@ public sealed class HookBastionFactory(string connectionString, IReadOnlyDiction
     /// <summary>Controllable clock injected into the host.</summary>
     public FakeTimeProvider Time { get; } = new(new DateTimeOffset(2026, 1, 5, 9, 0, 0, TimeSpan.Zero));
 
+    /// <summary>Fake DNS resolver injected into the host so tests never touch real DNS.</summary>
+    public FakeDnsResolver Dns { get; } = new();
+
     /// <inheritdoc />
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -32,6 +36,7 @@ public sealed class HookBastionFactory(string connectionString, IReadOnlyDiction
         builder.ConfigureServices(services =>
         {
             services.Replace(ServiceDescriptor.Singleton<TimeProvider>(Time));
+            services.Replace(ServiceDescriptor.Singleton<IDnsResolver>(Dns));
             services.AddDataProtection().UseEphemeralDataProtectionProvider();
         });
     }

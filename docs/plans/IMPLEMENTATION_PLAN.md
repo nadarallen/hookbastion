@@ -146,7 +146,7 @@ Estimated effort: M0 1.5 days, M1 3 days, M2 3 days, M3 3.5 days, M4 2.5 days �
 - Tests: `NoHeader_401`; `RevokedKey_401SameBody`; `PublishKeyOnAdminRoute_403`; `KeysCreate_PrintsOnce_StoresHashOnly`; `KeysList_NoSecrets`; `Publish_601stInWindow_429WithRetryAfter` (limit lowered in config); `Logs_NeverContainBearerSecret`.
 - Acceptance: `A-NET`.
 
-### [ ] M2-03 Endpoints API with registration-time SSRF checks
+### [x] M2-03 Endpoints API with registration-time SSRF checks
 - Requirements: FR-001..003, SEC-001, SEC-005, SEC-006, SEC-010.
 - Files: `src/HookBastion.Web/Api/EndpointsApi.cs`, `src/HookBastion.Web/Api/Dtos.cs`, `src/HookBastion.Web/Application/EndpointService.cs`, `src/HookBastion.Web/Delivery/IDnsResolver.cs`, `src/HookBastion.Web/Delivery/SystemDnsResolver.cs`, `tests/HookBastion.Web.Tests/Api/EndpointsTests.cs`, `tests/HookBastion.Web.Tests/Infrastructure/FakeDnsResolver.cs`.
 - Behaviour: API_CONTRACTS §3/§4; `UrlPolicy` then best-effort DNS (2 s timeout) through `IDnsResolver`; any blocked resolved address → 400 `ssrf-blocked`; unresolvable → accepted. Secret generated, encrypted, returned once. Soft delete cancels pending/in-flight deliveries.

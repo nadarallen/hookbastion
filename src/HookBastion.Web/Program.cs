@@ -1,8 +1,10 @@
+using HookBastion.Core.Ssrf;
 using HookBastion.Data;
 using HookBastion.Web.Api;
 using HookBastion.Web.Application;
 using HookBastion.Web.Auth;
 using HookBastion.Web.Cli;
+using HookBastion.Web.Delivery;
 using HookBastion.Web.Observability;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Diagnostics;
@@ -23,6 +25,13 @@ builder.AddHookBastionTelemetry();
 builder.Services.AddHookBastionData();
 builder.Services.AddSingleton<SecretProtector>();
 builder.Services.AddScoped<KeyService>();
+builder.Services.AddScoped<EndpointService>();
+builder.Services.AddSingleton<IDnsResolver, SystemDnsResolver>();
+
+SsrfOptions ssrfOptions = builder.Configuration.GetSection("Ssrf").Get<SsrfOptions>() ?? new SsrfOptions();
+builder.Services.AddSingleton(ssrfOptions);
+builder.Services.AddSingleton<IpPolicy>();
+builder.Services.AddSingleton<UrlPolicy>();
 builder.Services.AddApiKeyAuth();
 builder.Services.AddHookBastionRateLimiting();
 builder.Services.AddSingleton<AuthFailureLimiter>();
@@ -61,6 +70,11 @@ builder.Services.AddHealthChecks()
         });
 
 WebApplication app = builder.Build();
+
+if (ssrfOptions.AllowedCidrs.Count > 0)
+{
+    LogAllowedCidrsWarning(app.Logger, ssrfOptions.AllowedCidrs.Count, null);
+}
 
 app.Use(async (context, next) =>
 {
@@ -105,7 +119,8 @@ app.UseRateLimiter();
 app.MapGet("/health/live", () => Results.Ok());
 app.MapHealthChecks("/health/ready");
 
-_ = app.MapGroup("/api/v1").RequireAuthorization();
+RouteGroupBuilder api = app.MapGroup("/api/v1").RequireAuthorization();
+api.MapEndpointRoutes();
 
 app.Run();
 return 0;
@@ -113,4 +128,11 @@ return 0;
 /// <summary>
 /// Partial Program class exposed as public for WebApplicationFactory in integration tests.
 /// </summary>
-public partial class Program;
+public partial class Program
+{
+    private static readonly Action<ILogger, int, Exception?> LogAllowedCidrsWarning =
+        LoggerMessage.Define<int>(
+            LogLevel.Warning,
+            new EventId(1, "SsrfAllowedCidrsConfigured"),
+            "SSRF AllowedCidrs is configured with {Count} override(s); metadata addresses remain blocked.");
+}

@@ -1,0 +1,691 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json.Nodes;
+using HookBastion.Core.Delivery;
+using HookBastion.Core.Keys;
+using HookBastion.Data;
+using HookBastion.Data.Entities;
+using HookBastion.Web.Tests.Infrastructure;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+using DeliveryEntity = HookBastion.Data.Entities.Delivery;
+
+namespace HookBastion.Web.Tests.Api;
+
+[Trait("Category", "Integration")]
+public sealed class EndpointsTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+{
+    private static readonly IPAddress PublicIp = IPAddress.Parse("93.184.216.34");
+    private static readonly string[] OrderCreated = ["order.created"];
+    private static readonly string[] OrderCreatedAndAll = ["order.created", "*"];
+    private static readonly string[] AllEvents = ["*"];
+    private static readonly string[] BadEventTypes = ["INVALID EVENT!"];
+    private static readonly string[] TrailingNewlineEventTypes = ["order.created\n"];
+
+    [Fact]
+    public async Task Create_Valid_201WithSecretOnce()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("hooks.example.com", PublicIp);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        HttpResponseMessage createResp = await client.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = "https://hooks.example.com/webhook", eventTypes = OrderCreatedAndAll, description = "Main" },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        Assert.NotNull(createResp.Headers.Location);
+
+        JsonNode created = await createResp.ReadNodeAsync();
+        string? secret = (string?)created["secret"];
+        Assert.NotNull(secret);
+        Assert.StartsWith("whsec_", secret, StringComparison.Ordinal);
+
+        string id = (string)created["id"]!;
+        HttpResponseMessage getResp = await client.GetAsync($"/api/v1/endpoints/{id}", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, getResp.StatusCode);
+        JsonNode fetched = await getResp.ReadNodeAsync();
+        Assert.Null(fetched["secret"]);
+        Assert.Equal("https://hooks.example.com/webhook", (string?)fetched["url"]);
+    }
+
+    [Fact]
+    public async Task Create_MetadataIp_400SsrfBlocked()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        HttpResponseMessage resp = await client.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = "https://169.254.169.254/latest/meta-data", eventTypes = OrderCreated },
+            TestContext.Current.CancellationToken);
+
+        await resp.AssertProblemAsync(HttpStatusCode.BadRequest, "ssrf-blocked");
+        await AssertEndpointCountAsync(factory, 0);
+    }
+
+    [Fact]
+    public async Task Create_Ipv4MappedLoopback_400()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        HttpResponseMessage resp = await client.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = "https://[::ffff:127.0.0.1]/hook", eventTypes = OrderCreated },
+            TestContext.Current.CancellationToken);
+
+        await resp.AssertProblemAsync(HttpStatusCode.BadRequest, "ssrf-blocked");
+        await AssertEndpointCountAsync(factory, 0);
+    }
+
+    [Fact]
+    public async Task Create_HostResolvingToPrivate_400()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("internal.example.com", IPAddress.Parse("10.0.0.5"));
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        HttpResponseMessage resp = await client.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = "https://internal.example.com/hook", eventTypes = OrderCreated },
+            TestContext.Current.CancellationToken);
+
+        await resp.AssertProblemAsync(HttpStatusCode.BadRequest, "ssrf-blocked");
+        await AssertEndpointCountAsync(factory, 0);
+    }
+
+    [Fact]
+    public async Task Create_HostResolvingMixed_400()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("mixed.example.com", PublicIp, IPAddress.Parse("192.168.1.10"));
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        HttpResponseMessage resp = await client.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = "https://mixed.example.com/hook", eventTypes = OrderCreated },
+            TestContext.Current.CancellationToken);
+
+        await resp.AssertProblemAsync(HttpStatusCode.BadRequest, "ssrf-blocked");
+        await AssertEndpointCountAsync(factory, 0);
+    }
+
+    [Fact]
+    public async Task Create_Unresolvable_201()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Fail("unresolvable.example.com");
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        HttpResponseMessage resp = await client.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = "https://unresolvable.example.com/hook", eventTypes = OrderCreated },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.Created, resp.StatusCode);
+    }
+
+    [Fact]
+    public async Task Create_101stEndpoint_409()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("hooks.example.com", PublicIp);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        await using (AsyncServiceScope scope = factory.Services.CreateAsyncScope())
+        {
+            HookBastionDbContext db = scope.ServiceProvider.GetRequiredService<HookBastionDbContext>();
+            DateTimeOffset now = factory.Time.GetUtcNow();
+            for (int i = 0; i < 100; i++)
+            {
+                db.Endpoints.Add(new Endpoint
+                {
+                    Id = Guid.CreateVersion7(),
+                    Url = $"https://hooks.example.com/hook-{i}",
+                    EventTypes = ["*"],
+                    Enabled = true,
+                    SecretProtected = "protected",
+                    CreatedAt = now,
+                    UpdatedAt = now,
+                });
+            }
+
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        HttpResponseMessage resp = await client.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = "https://hooks.example.com/hook-101", eventTypes = AllEvents },
+            TestContext.Current.CancellationToken);
+
+        await resp.AssertProblemAsync(HttpStatusCode.Conflict, "limit-reached");
+        await AssertEndpointCountAsync(factory, 100);
+    }
+
+    [Fact]
+    public async Task Create_BadEventType_400()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("hooks.example.com", PublicIp);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        HttpResponseMessage resp = await client.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = "https://hooks.example.com/hook", eventTypes = BadEventTypes },
+            TestContext.Current.CancellationToken);
+
+        await resp.AssertProblemAsync(HttpStatusCode.BadRequest, "validation-failed");
+        await AssertEndpointCountAsync(factory, 0);
+    }
+
+    [Fact]
+    public async Task Patch_NullField_400()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("hooks.example.com", PublicIp);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        HttpResponseMessage createResp = await client.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = "https://hooks.example.com/hook", eventTypes = OrderCreated },
+            TestContext.Current.CancellationToken);
+        string id = (string)(await createResp.ReadNodeAsync())["id"]!;
+
+        using StringContent patchContent = new("{\"url\": null}", Encoding.UTF8, "application/json");
+        HttpResponseMessage patchResp = await client.PatchAsync(
+            $"/api/v1/endpoints/{id}",
+            patchContent,
+            TestContext.Current.CancellationToken);
+
+        await patchResp.AssertProblemAsync(HttpStatusCode.BadRequest, "validation-failed");
+    }
+
+    [Fact]
+    public async Task Patch_UrlToPrivate_400()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("hooks.example.com", PublicIp);
+        factory.Dns.Map("private.example.com", IPAddress.Parse("127.0.0.1"));
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        HttpResponseMessage createResp = await client.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = "https://hooks.example.com/hook", eventTypes = OrderCreated },
+            TestContext.Current.CancellationToken);
+        string id = (string)(await createResp.ReadNodeAsync())["id"]!;
+
+        HttpResponseMessage patchResp = await client.PatchAsJsonAsync(
+            $"/api/v1/endpoints/{id}",
+            new { url = "https://private.example.com/hook" },
+            TestContext.Current.CancellationToken);
+
+        await patchResp.AssertProblemAsync(HttpStatusCode.BadRequest, "ssrf-blocked");
+    }
+
+    [Fact]
+    public async Task Delete_CancelsPendingDeliveries()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("hooks.example.com", PublicIp);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        HttpResponseMessage createResp = await client.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = "https://hooks.example.com/hook", eventTypes = OrderCreated },
+            TestContext.Current.CancellationToken);
+        Guid endpointId = Guid.Parse((string)(await createResp.ReadNodeAsync())["id"]!);
+
+        Guid pendingId = Guid.CreateVersion7();
+        Guid inFlightId = Guid.CreateVersion7();
+
+        await using (AsyncServiceScope scope = factory.Services.CreateAsyncScope())
+        {
+            HookBastionDbContext db = scope.ServiceProvider.GetRequiredService<HookBastionDbContext>();
+            Guid apiKeyId = await db.ApiKeys.Select(k => k.Id).FirstAsync(TestContext.Current.CancellationToken);
+            DateTimeOffset now = factory.Time.GetUtcNow();
+            Message msg = new()
+            {
+                Id = Guid.CreateVersion7(),
+                ApiKeyId = apiKeyId,
+                EventType = "order.created",
+                Body = "{}"u8.ToArray(),
+                RequestSha256 = new byte[32],
+                CreatedAt = now,
+            };
+            Message msg2 = new()
+            {
+                Id = Guid.CreateVersion7(),
+                ApiKeyId = apiKeyId,
+                EventType = "order.created",
+                Body = "{}"u8.ToArray(),
+                RequestSha256 = new byte[32],
+                CreatedAt = now,
+            };
+            db.Messages.AddRange(msg, msg2);
+            db.Deliveries.AddRange(
+                new DeliveryEntity
+                {
+                    Id = pendingId,
+                    MessageId = msg.Id,
+                    EndpointId = endpointId,
+                    Status = DeliveryStatus.Pending,
+                    NextAttemptAt = now,
+                    CreatedAt = now,
+                },
+                new DeliveryEntity
+                {
+                    Id = inFlightId,
+                    MessageId = msg2.Id,
+                    EndpointId = endpointId,
+                    Status = DeliveryStatus.InFlight,
+                    NextAttemptAt = now,
+                    LockedUntil = now.AddMinutes(1),
+                    LockToken = Guid.CreateVersion7(),
+                    CreatedAt = now,
+                });
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        HttpResponseMessage delResp = await client.DeleteAsync(
+            $"/api/v1/endpoints/{endpointId}",
+            TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NoContent, delResp.StatusCode);
+
+        await using (AsyncServiceScope scope = factory.Services.CreateAsyncScope())
+        {
+            HookBastionDbContext db = scope.ServiceProvider.GetRequiredService<HookBastionDbContext>();
+            List<DeliveryEntity> deliveries = await db.Deliveries
+                .Where(d => d.EndpointId == endpointId)
+                .ToListAsync(TestContext.Current.CancellationToken);
+            Assert.All(deliveries, d =>
+            {
+                Assert.Equal(DeliveryStatus.Cancelled, d.Status);
+                Assert.NotNull(d.CompletedAt);
+                Assert.Null(d.LockedUntil);
+                Assert.Null(d.LockToken);
+            });
+        }
+    }
+
+    [Fact]
+    public async Task Get_Deleted_404()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("hooks.example.com", PublicIp);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        HttpResponseMessage createResp = await client.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = "https://hooks.example.com/hook", eventTypes = OrderCreated },
+            TestContext.Current.CancellationToken);
+        string id = (string)(await createResp.ReadNodeAsync())["id"]!;
+
+        HttpResponseMessage delResp = await client.DeleteAsync($"/api/v1/endpoints/{id}", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NoContent, delResp.StatusCode);
+
+        HttpResponseMessage getResp = await client.GetAsync($"/api/v1/endpoints/{id}", TestContext.Current.CancellationToken);
+        await getResp.AssertProblemAsync(HttpStatusCode.NotFound, "not-found");
+    }
+
+    [Fact]
+    public async Task Responses_NeverContainSecretAfterCreate()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("hooks.example.com", PublicIp);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        HttpResponseMessage createResp = await client.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = "https://hooks.example.com/hook", eventTypes = OrderCreated },
+            TestContext.Current.CancellationToken);
+        JsonNode created = await createResp.ReadNodeAsync();
+        string id = (string)created["id"]!;
+        string secret = (string)created["secret"]!;
+
+        string listText = await (await client.GetAsync("/api/v1/endpoints", TestContext.Current.CancellationToken))
+            .Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        Assert.DoesNotContain(secret, listText, StringComparison.Ordinal);
+
+        string getText = await (await client.GetAsync($"/api/v1/endpoints/{id}", TestContext.Current.CancellationToken))
+            .Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        Assert.DoesNotContain(secret, getText, StringComparison.Ordinal);
+
+        string patchText = await (await client.PatchAsJsonAsync(
+                $"/api/v1/endpoints/{id}",
+                new { enabled = false },
+                TestContext.Current.CancellationToken))
+            .Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        Assert.DoesNotContain(secret, patchText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task List_RateLimitExceeded_429WithRetryAfter()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(
+            postgres.ConnectionString,
+            new Dictionary<string, string> { ["RateLimits:AdminPerMinute"] = "2" });
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/endpoints", TestContext.Current.CancellationToken)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/endpoints", TestContext.Current.CancellationToken)).StatusCode);
+
+        HttpResponseMessage third = await client.GetAsync("/api/v1/endpoints", TestContext.Current.CancellationToken);
+        await third.AssertProblemAsync(HttpStatusCode.TooManyRequests, "rate-limited");
+        Assert.True(third.Headers.Contains("Retry-After"));
+    }
+
+    [Fact]
+    public async Task Create_NulInDescription_400()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("hooks.example.com", PublicIp);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        using StringContent content = new(
+            """{"url":"https://hooks.example.com/hook","eventTypes":["order.created"],"description":"bad\u0000desc"}""",
+            Encoding.UTF8,
+            "application/json");
+        HttpResponseMessage resp = await client.PostAsync("/api/v1/endpoints", content, TestContext.Current.CancellationToken);
+
+        await resp.AssertProblemAsync(HttpStatusCode.BadRequest, "validation-failed");
+        await AssertEndpointCountAsync(factory, 0);
+    }
+
+    [Fact]
+    public async Task Patch_NulInDescription_400()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("hooks.example.com", PublicIp);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        HttpResponseMessage createResp = await client.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = "https://hooks.example.com/hook", eventTypes = OrderCreated },
+            TestContext.Current.CancellationToken);
+        string id = (string)(await createResp.ReadNodeAsync())["id"]!;
+
+        using StringContent patchContent = new("""{"description":"bad\u0000desc"}""", Encoding.UTF8, "application/json");
+        HttpResponseMessage patchResp = await client.PatchAsync($"/api/v1/endpoints/{id}", patchContent, TestContext.Current.CancellationToken);
+
+        await patchResp.AssertProblemAsync(HttpStatusCode.BadRequest, "validation-failed");
+    }
+
+    [Fact]
+    public async Task Patch_LoneSurrogateInValue_400()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("hooks.example.com", PublicIp);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        HttpResponseMessage createResp = await client.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = "https://hooks.example.com/hook", eventTypes = OrderCreated },
+            TestContext.Current.CancellationToken);
+        string id = (string)(await createResp.ReadNodeAsync())["id"]!;
+
+        using StringContent patchContent = new("""{"description":"bad\ud800"}""", Encoding.UTF8, "application/json");
+        HttpResponseMessage patchResp = await client.PatchAsync($"/api/v1/endpoints/{id}", patchContent, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, patchResp.StatusCode);
+    }
+
+    [Fact]
+    public async Task Patch_LoneSurrogateInPropertyName_400()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("hooks.example.com", PublicIp);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        HttpResponseMessage createResp = await client.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = "https://hooks.example.com/hook", eventTypes = OrderCreated },
+            TestContext.Current.CancellationToken);
+        string id = (string)(await createResp.ReadNodeAsync())["id"]!;
+
+        using StringContent patchContent = new("""{"bad\ud800":"val"}""", Encoding.UTF8, "application/json");
+        HttpResponseMessage patchResp = await client.PatchAsync($"/api/v1/endpoints/{id}", patchContent, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, patchResp.StatusCode);
+    }
+
+    [Fact]
+    public async Task List_LargePageOverflow_200Empty()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("hooks.example.com", PublicIp);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        await client.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = "https://hooks.example.com/hook", eventTypes = OrderCreated },
+            TestContext.Current.CancellationToken);
+
+        HttpResponseMessage resp = await client.GetAsync("/api/v1/endpoints?page=2147483647&pageSize=200", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        JsonNode body = await resp.ReadNodeAsync();
+        Assert.Empty(body["items"]!.AsArray());
+        Assert.Equal(1, (int)body["totalCount"]!);
+    }
+
+    [Fact]
+    public async Task List_InvalidPage_400ValidationFailed()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        HttpResponseMessage resp = await client.GetAsync("/api/v1/endpoints?page=abc", TestContext.Current.CancellationToken);
+        await resp.AssertProblemAsync(HttpStatusCode.BadRequest, "validation-failed");
+    }
+
+    [Fact]
+    public async Task Create_HostOver255Chars_400()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        string longHost = new string('a', 250) + ".example.com";
+        HttpResponseMessage resp = await client.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = $"https://{longHost}/hook", eventTypes = OrderCreated },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+    }
+
+    [Fact]
+    public async Task Create_EventTypeWithTrailingNewline_400()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("hooks.example.com", PublicIp);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        HttpResponseMessage resp = await client.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = "https://hooks.example.com/hook", eventTypes = TrailingNewlineEventTypes },
+            TestContext.Current.CancellationToken);
+
+        await resp.AssertProblemAsync(HttpStatusCode.BadRequest, "validation-failed");
+    }
+
+    [Fact]
+    public async Task Create_WrongFieldType_400ValidationFailed()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("hooks.example.com", PublicIp);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        using StringContent content = new(
+            """{"url":"https://hooks.example.com/hook","eventTypes":["order.created"],"enabled":"yes"}""",
+            Encoding.UTF8,
+            "application/json");
+        HttpResponseMessage resp = await client.PostAsync("/api/v1/endpoints", content, TestContext.Current.CancellationToken);
+
+        await resp.AssertProblemAsync(HttpStatusCode.BadRequest, "validation-failed");
+    }
+
+    [Fact]
+    public async Task Create_UnknownField_400ValidationFailed()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("hooks.example.com", PublicIp);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        using StringContent content = new(
+            """{"url":"https://hooks.example.com/hook","eventTypes":["order.created"],"extra":123}""",
+            Encoding.UTF8,
+            "application/json");
+        HttpResponseMessage resp = await client.PostAsync("/api/v1/endpoints", content, TestContext.Current.CancellationToken);
+
+        await resp.AssertProblemAsync(HttpStatusCode.BadRequest, "validation-failed");
+    }
+
+    [Fact]
+    public async Task Patch_EmptyObject_PreservesUpdatedAt()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("hooks.example.com", PublicIp);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        HttpResponseMessage createResp = await client.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = "https://hooks.example.com/hook", eventTypes = OrderCreated },
+            TestContext.Current.CancellationToken);
+        JsonNode created = await createResp.ReadNodeAsync();
+        string id = (string)created["id"]!;
+        string initialUpdatedAt = (string)created["updatedAt"]!;
+
+        factory.Time.Advance(TimeSpan.FromMinutes(5));
+
+        using StringContent patchContent = new("{}", Encoding.UTF8, "application/json");
+        HttpResponseMessage patchResp = await client.PatchAsync($"/api/v1/endpoints/{id}", patchContent, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, patchResp.StatusCode);
+        JsonNode patched = await patchResp.ReadNodeAsync();
+        Assert.Equal(initialUpdatedAt, (string)patched["updatedAt"]!);
+    }
+
+    [Fact]
+    public async Task Delete_Concurrent_One204One404()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("hooks.example.com", PublicIp);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        HttpResponseMessage createResp = await client.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = "https://hooks.example.com/hook", eventTypes = OrderCreated },
+            TestContext.Current.CancellationToken);
+        string id = (string)(await createResp.ReadNodeAsync())["id"]!;
+
+        Task<HttpResponseMessage> t1 = client.DeleteAsync($"/api/v1/endpoints/{id}", TestContext.Current.CancellationToken);
+        Task<HttpResponseMessage> t2 = client.DeleteAsync($"/api/v1/endpoints/{id}", TestContext.Current.CancellationToken);
+        HttpResponseMessage[] results = await Task.WhenAll(t1, t2);
+
+        HttpStatusCode[] codes = [.. results.Select(r => r.StatusCode).OrderBy(c => (int)c)];
+        Assert.Equal([HttpStatusCode.NoContent, HttpStatusCode.NotFound], codes);
+    }
+
+    [Fact]
+    public async Task Create_PayloadTooLarge_WithContentLength_413()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        string big = new('a', (256 * 1024) + 10);
+        using StringContent content = new($$$"""{"url":"https://hooks.example.com/hook","description":"{{{big}}}"}""", Encoding.UTF8, "application/json");
+        HttpResponseMessage resp = await client.PostAsync("/api/v1/endpoints", content, TestContext.Current.CancellationToken);
+
+        await resp.AssertProblemAsync(HttpStatusCode.RequestEntityTooLarge, "payload-too-large");
+    }
+
+    [Fact]
+    public async Task Create_UnsupportedMediaType_415()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        using StringContent content = new("{}", Encoding.UTF8, "text/plain");
+        HttpResponseMessage resp = await client.PostAsync("/api/v1/endpoints", content, TestContext.Current.CancellationToken);
+
+        await resp.AssertProblemAsync(HttpStatusCode.UnsupportedMediaType, "unsupported-media-type");
+    }
+
+    [Fact]
+    public async Task Patch_UnknownField_400ValidationFailed()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("hooks.example.com", PublicIp);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        HttpResponseMessage createResp = await client.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = "https://hooks.example.com/hook", eventTypes = OrderCreated },
+            TestContext.Current.CancellationToken);
+        string id = (string)(await createResp.ReadNodeAsync())["id"]!;
+
+        using StringContent patchContent = new("""{"unknownField":true}""", Encoding.UTF8, "application/json");
+        HttpResponseMessage patchResp = await client.PatchAsync($"/api/v1/endpoints/{id}", patchContent, TestContext.Current.CancellationToken);
+
+        await patchResp.AssertProblemAsync(HttpStatusCode.BadRequest, "validation-failed");
+    }
+
+    [Fact]
+    public async Task Patch_WrongFieldType_400ValidationFailed()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("hooks.example.com", PublicIp);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        HttpResponseMessage createResp = await client.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = "https://hooks.example.com/hook", eventTypes = OrderCreated },
+            TestContext.Current.CancellationToken);
+        string id = (string)(await createResp.ReadNodeAsync())["id"]!;
+
+        using StringContent patchContent = new("""{"enabled":"yes"}""", Encoding.UTF8, "application/json");
+        HttpResponseMessage patchResp = await client.PatchAsync($"/api/v1/endpoints/{id}", patchContent, TestContext.Current.CancellationToken);
+
+        await patchResp.AssertProblemAsync(HttpStatusCode.BadRequest, "validation-failed");
+    }
+
+    private static async Task AssertEndpointCountAsync(HookBastionFactory factory, int expected)
+    {
+        await using AsyncServiceScope scope = factory.Services.CreateAsyncScope();
+        HookBastionDbContext db = scope.ServiceProvider.GetRequiredService<HookBastionDbContext>();
+        int count = await db.Endpoints.CountAsync(e => e.DeletedAt == null, TestContext.Current.CancellationToken);
+        Assert.Equal(expected, count);
+    }
+}

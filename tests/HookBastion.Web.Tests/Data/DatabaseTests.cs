@@ -129,7 +129,7 @@ public sealed class DatabaseTests(PostgresFixture postgres) : IAsyncLifetime
         CreatedAt = DateTimeOffset.UtcNow,
     };
 
-    private static Delivery NewDelivery(Guid messageId, Guid endpointId) => new()
+    private static HookBastion.Data.Entities.Delivery NewDelivery(Guid messageId, Guid endpointId) => new()
     {
         Id = Guid.CreateVersion7(),
         MessageId = messageId,

@@ -12,10 +12,21 @@ using DeliveryEntity = HookBastion.Data.Entities.Delivery;
 namespace HookBastion.Web.Delivery;
 
 /// <summary>
+/// Processes a single batch of due deliveries.
+/// </summary>
+public interface IDeliveryProcessor
+{
+    /// <summary>
+    /// Claims up to one batch of due deliveries, executes them, and returns the number processed.
+    /// </summary>
+    Task<int> RunOnceAsync(CancellationToken ct);
+}
+
+/// <summary>
 /// Claims due webhook deliveries with PostgreSQL row leases, executes outbound attempts
 /// concurrently, and persists outcomes, retries, and dead-letter transitions.
 /// </summary>
-public sealed class DeliveryProcessor
+public sealed class DeliveryProcessor : IDeliveryProcessor
 {
     private const int MaxLastErrorLength = 500;
     private static readonly TimeSpan PersistTimeout = TimeSpan.FromSeconds(10);
@@ -45,6 +56,7 @@ public sealed class DeliveryProcessor
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<DeliveryProcessor> _logger;
     private readonly Func<double> _nextRandom;
+    private readonly WorkerHeartbeat? _heartbeat;
 
     /// <summary>
     /// Initializes a new <see cref="DeliveryProcessor"/> using <see cref="Random.Shared"/> for backoff jitter.
@@ -56,7 +68,8 @@ public sealed class DeliveryProcessor
         SecretProtector secretProtector,
         DeliveryOptions deliveryOptions,
         TimeProvider timeProvider,
-        ILogger<DeliveryProcessor> logger)
+        ILogger<DeliveryProcessor> logger,
+        WorkerHeartbeat? heartbeat = null)
         : this(
             scopeFactory,
             deliveryClient,
@@ -64,7 +77,8 @@ public sealed class DeliveryProcessor
             deliveryOptions,
             timeProvider,
             logger,
-            () => Random.Shared.NextDouble())
+            () => Random.Shared.NextDouble(),
+            heartbeat)
     {
     }
 
@@ -78,7 +92,8 @@ public sealed class DeliveryProcessor
         DeliveryOptions deliveryOptions,
         TimeProvider timeProvider,
         ILogger<DeliveryProcessor> logger,
-        Func<double> nextRandom)
+        Func<double> nextRandom,
+        WorkerHeartbeat? heartbeat = null)
     {
         _scopeFactory = scopeFactory;
         _deliveryClient = deliveryClient;
@@ -87,6 +102,7 @@ public sealed class DeliveryProcessor
         _timeProvider = timeProvider;
         _logger = logger;
         _nextRandom = nextRandom;
+        _heartbeat = heartbeat;
     }
 
     /// <summary>
@@ -104,11 +120,16 @@ public sealed class DeliveryProcessor
         ParallelOptions parallelOptions = new()
         {
             MaxDegreeOfParallelism = _deliveryOptions.MaxConcurrency,
-            CancellationToken = ct,
+            CancellationToken = CancellationToken.None,
         };
 
-        await Parallel.ForEachAsync(toSend, parallelOptions, async (item, itemCt) =>
+        await Parallel.ForEachAsync(toSend, parallelOptions, async (item, _) =>
         {
+            if (ct.IsCancellationRequested)
+            {
+                return;
+            }
+
             if (_timeProvider.GetUtcNow() >= item.LockedUntil)
             {
                 LogLeaseExpiredBeforeSend(_logger, item.DeliveryId, null);
@@ -117,11 +138,7 @@ public sealed class DeliveryProcessor
 
             try
             {
-                await ProcessOneAsync(item, itemCt);
-            }
-            catch (OperationCanceledException) when (itemCt.IsCancellationRequested)
-            {
-                throw;
+                await ProcessOneAsync(item, CancellationToken.None);
             }
             catch (Exception ex)
             {
@@ -254,10 +271,22 @@ public sealed class DeliveryProcessor
             activity?.SetTag("http.response.status_code", result.HttpStatus.Value);
         }
 
+        Telemetry.DeliveryAttempts.Add(
+            1,
+            new KeyValuePair<string, object?>("outcome", result.Outcome.ToString()));
+        Telemetry.DeliveryDuration.Record((_timeProvider.GetUtcNow() - startedAt).TotalSeconds);
+        if (result.Outcome == AttemptOutcome.SsrfBlocked)
+        {
+            Telemetry.SsrfBlocked.Add(
+                1,
+                new KeyValuePair<string, object?>("reason", result.SsrfReason ?? "unknown"));
+        }
+
         using CancellationTokenSource persistCts = new(PersistTimeout, _timeProvider);
         CancellationToken persistCt = persistCts.Token;
 
         await PersistOutcomeAsync(item, startedAt, result, persistCt);
+        _heartbeat?.RecordTick();
     }
 
     private async Task PersistOutcomeAsync(

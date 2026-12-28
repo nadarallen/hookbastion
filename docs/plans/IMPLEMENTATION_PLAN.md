@@ -187,7 +187,7 @@ Estimated effort: M0 1.5 days, M1 3 days, M2 3 days, M3 3.5 days, M4 2.5 days โ
 - Tests: `RunOnce_Success_MarksSucceededWithOneAttempt`; `RunOnce_500_SchedulesRetryWithBackoff`; `RunOnce_429RetryAfter_Honoured`; `RunOnce_400_DeadLettersImmediately`; `RunOnce_SsrfBlocked_DeadLetters`; `RunOnce_MaxAttemptsReached_DeadLetters`; `RunOnce_NotDueYet_Skipped`; `RunOnce_DisabledEndpoint_Skipped`; `RunOnce_ExpiredLease_Reclaimed` (row `InFlight` with past `locked_until`); `RunOnce_StaleLockToken_WriteIgnored`; `TwoProcessorsConcurrently_EachDeliveryAttemptedOnce` (two processors, 200 deliveries, `Task.WhenAll`; receiver counts exactly 200 requests and 200 distinct `webhook-id`+endpoint pairs); `Replay_ThenRunOnce_Delivers`; `PublishToReceipt_Under2s` (NFR-004, measured with the real worker loop enabled, logs the time; asserts < 5 s for CI tolerance).
 - Acceptance: `A-NET`.
 
-### [ ] M3-03 `DeliveryWorker`, retention and metrics
+### [x] M3-03 `DeliveryWorker`, retention and metrics
 - Requirements: FR-006, FR-013, NFR-005, NFR-006.
 - Files: `src/HookBastion.Web/Delivery/DeliveryWorker.cs`, `src/HookBastion.Web/Delivery/RetentionJob.cs`, `src/HookBastion.Web/Observability/Telemetry.cs`, `src/HookBastion.Web/Program.cs`, `tests/HookBastion.Web.Tests/Delivery/WorkerTests.cs`.
 - Behaviour: `BackgroundService` loop: `RunOnceAsync`; if 0 processed wait `PollInterval` (`PeriodicTimer` or `Task.Delay` with `TimeProvider`); exceptions are logged and the loop continues after a 5 s pause; graceful stop on cancellation (in-flight attempts finish or their leases expire). Retention hourly (FR-013). Metrics per ARCHITECTURE ยง9; readiness includes "worker ticked within 30 s".

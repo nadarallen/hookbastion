@@ -27,6 +27,41 @@ public static class Telemetry
     public static readonly Meter Meter = new(ServiceName);
 
     /// <summary>
+    /// Counts delivery attempts tagged by <c>outcome</c>.
+    /// </summary>
+    public static readonly Counter<long> DeliveryAttempts =
+        Meter.CreateCounter<long>("hookbastion.delivery.attempts");
+
+    /// <summary>
+    /// Records delivery attempt duration in seconds.
+    /// </summary>
+    public static readonly Histogram<double> DeliveryDuration =
+        Meter.CreateHistogram<double>("hookbastion.delivery.duration", unit: "s");
+
+    /// <summary>
+    /// Counts SSRF blocks tagged by <c>reason</c>.
+    /// </summary>
+    public static readonly Counter<long> SsrfBlocked =
+        Meter.CreateCounter<long>("hookbastion.ssrf.blocked");
+
+    private static double _oldestPendingAgeSeconds;
+
+    /// <summary>
+    /// Observable gauge reporting the age in seconds of the oldest pending delivery.
+    /// </summary>
+    public static readonly ObservableGauge<double> OutboxOldestPendingAge =
+        Meter.CreateObservableGauge(
+            "hookbastion.outbox.oldest_pending_age",
+            () => Volatile.Read(ref _oldestPendingAgeSeconds),
+            unit: "s");
+
+    /// <summary>
+    /// Updates the cached age in seconds of the oldest pending delivery.
+    /// </summary>
+    public static void SetOldestPendingAgeSeconds(double seconds) =>
+        Volatile.Write(ref _oldestPendingAgeSeconds, seconds);
+
+    /// <summary>
     /// Configured tracer source names; excludes <c>System.Net.Http</c> so outbound URLs are never traced.
     /// </summary>
     public static IReadOnlyList<string> TracerSourceNames { get; } = [ServiceName];

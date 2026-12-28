@@ -60,6 +60,17 @@ builder.Services.AddSingleton(deliveryOptions);
 builder.Services.AddSingleton<PinnedConnectionFactory>();
 builder.Services.AddSingleton<DeliveryClient>();
 builder.Services.AddSingleton<DeliveryProcessor>();
+builder.Services.AddSingleton<IDeliveryProcessor>(sp => sp.GetRequiredService<DeliveryProcessor>());
+RetentionOptions retentionOptions = builder.Configuration.GetSection("Retention").Get<RetentionOptions>() ?? new RetentionOptions();
+retentionOptions.Validate();
+builder.Services.AddSingleton(retentionOptions);
+builder.Services.AddSingleton<RetentionJob>();
+builder.Services.AddSingleton<WorkerHeartbeat>();
+bool workerEnabled = builder.Configuration.GetValue("Worker:Enabled", true);
+if (workerEnabled)
+{
+    builder.Services.AddHostedService<DeliveryWorker>();
+}
 builder.Services.AddHttpClient(DeliveryClient.HttpClientName, client =>
 {
     client.Timeout = Timeout.InfiniteTimeSpan;
@@ -99,7 +110,7 @@ else
         .SetApplicationName("hookbastion");
 }
 
-builder.Services.AddHealthChecks()
+IHealthChecksBuilder healthChecks = builder.Services.AddHealthChecks()
     .AddDbContextCheck<HookBastionDbContext>(
         name: "database",
         failureStatus: HealthStatus.Unhealthy,
@@ -113,6 +124,11 @@ builder.Services.AddHealthChecks()
             IEnumerable<string> pending = await db.Database.GetPendingMigrationsAsync(ct);
             return !pending.Any();
         });
+
+if (workerEnabled)
+{
+    healthChecks.AddCheck<WorkerReadinessHealthCheck>("worker");
+}
 
 WebApplication app = builder.Build();
 

@@ -811,6 +811,7 @@ public sealed class DeliveryProcessorTests(PostgresFixture postgres) : IClassFix
             ct: ct);
 
         List<System.Diagnostics.Activity> captured = [];
+        object gate = new();
         using System.Diagnostics.ActivityListener listener = new()
         {
             ShouldListenTo = source => source.Name == "HookBastion",
@@ -820,7 +821,10 @@ public sealed class DeliveryProcessorTests(PostgresFixture postgres) : IClassFix
             {
                 if (activity.OperationName == "webhook.deliver")
                 {
-                    captured.Add(activity);
+                    lock (gate)
+                    {
+                        captured.Add(activity);
+                    }
                 }
             },
         };
@@ -829,7 +833,15 @@ public sealed class DeliveryProcessorTests(PostgresFixture postgres) : IClassFix
         DeliveryProcessor processor = CreateProcessor(factory);
         Assert.Equal(1, await processor.RunOnceAsync(ct));
 
-        System.Diagnostics.Activity span = Assert.Single(captured);
+        List<System.Diagnostics.Activity> matching;
+        lock (gate)
+        {
+            matching = captured
+                .Where(a => a.TagObjects.Any(t => t.Key == "server.port" && Equals(t.Value, receiver.Port)))
+                .ToList();
+        }
+
+        System.Diagnostics.Activity span = Assert.Single(matching);
         string[] actualKeys = span.TagObjects.Select(t => t.Key).OrderBy(k => k, StringComparer.Ordinal).ToArray();
         string[] expectedKeys =
         [

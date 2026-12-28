@@ -11,7 +11,11 @@ namespace HookBastion.Web.Tests.Infrastructure;
 /// <summary>
 /// Web host factory pointed at the test database, with a controllable clock and ephemeral Data Protection.
 /// </summary>
-public sealed class HookBastionFactory(string connectionString, IReadOnlyDictionary<string, string>? settings = null)
+public sealed class HookBastionFactory(
+    string connectionString,
+    IReadOnlyDictionary<string, string>? settings = null,
+    bool useSystemTime = false,
+    IDataProtectionProvider? dataProtectionProvider = null)
     : WebApplicationFactory<Program>
 {
     /// <summary>Controllable clock injected into the host.</summary>
@@ -27,6 +31,7 @@ public sealed class HookBastionFactory(string connectionString, IReadOnlyDiction
         builder.UseSetting("RateLimits:PublishPerMinute", "100000");
         builder.UseSetting("RateLimits:AdminPerMinute", "100000");
         builder.UseSetting("RateLimits:AuthFailuresPerMinute", "100000");
+        builder.UseSetting("Worker:Enabled", "false");
 
         foreach (var (key, value) in settings ?? new Dictionary<string, string>())
         {
@@ -35,9 +40,19 @@ public sealed class HookBastionFactory(string connectionString, IReadOnlyDiction
 
         builder.ConfigureServices(services =>
         {
-            services.Replace(ServiceDescriptor.Singleton<TimeProvider>(Time));
+            if (!useSystemTime)
+            {
+                services.Replace(ServiceDescriptor.Singleton<TimeProvider>(Time));
+            }
             services.Replace(ServiceDescriptor.Singleton<IDnsResolver>(Dns));
-            services.AddDataProtection().UseEphemeralDataProtectionProvider();
+            if (dataProtectionProvider is not null)
+            {
+                services.Replace(ServiceDescriptor.Singleton(dataProtectionProvider));
+            }
+            else
+            {
+                services.AddDataProtection().UseEphemeralDataProtectionProvider();
+            }
         });
     }
 }

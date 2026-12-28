@@ -17,6 +17,22 @@ public sealed class FakeDnsResolver : IDnsResolver
     public void Map(string host, params IPAddress[] addresses) =>
         _handlers[host] = _ => Task.FromResult<IReadOnlyList<IPAddress>>(addresses);
 
+    /// <summary>Maps <paramref name="host"/> to a sequence of DNS answers returned on successive lookups.</summary>
+    public void MapSequence(string host, params IPAddress[][] answers)
+    {
+        int index = -1;
+        _handlers[host] = _ =>
+        {
+            int next = Interlocked.Increment(ref index);
+            IPAddress[] selected = answers[Math.Min(next, answers.Length - 1)];
+            return Task.FromResult<IReadOnlyList<IPAddress>>(selected);
+        };
+    }
+
+    /// <summary>Configures <paramref name="host"/> to throw <paramref name="exception"/>.</summary>
+    public void Throw(string host, Exception exception) =>
+        _handlers[host] = _ => throw exception;
+
     /// <summary>Configures <paramref name="host"/> to fail with <see cref="SocketException"/>.</summary>
     public void Fail(string host) =>
         _handlers[host] = _ => throw new SocketException((int)SocketError.HostNotFound);

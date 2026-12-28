@@ -172,7 +172,7 @@ Estimated effort: M0 1.5 days, M1 3 days, M2 3 days, M3 3.5 days, M4 2.5 days �
 
 # M3: Delivery engine
 
-### [ ] M3-01 Pinned connection factory and `DeliveryClient`
+### [x] M3-01 Pinned connection factory and `DeliveryClient`
 - Requirements: FR-007, FR-009, SEC-002..004, SEC-007, SEC-011.
 - Files: `src/HookBastion.Web/Delivery/PinnedConnectionFactory.cs`, `src/HookBastion.Web/Delivery/DeliveryClient.cs`, `src/HookBastion.Web/Program.cs` (named `HttpClient` with the handler from ARCHITECTURE §6.1), `tests/HookBastion.Web.Tests/Delivery/DeliveryClientTests.cs`, `tests/HookBastion.Web.Tests/Infrastructure/TestReceiver.cs`.
 - Behaviour: ARCHITECTURE §5.3 and §6. `TestReceiver` is a real Kestrel app on `127.0.0.1:0` whose routes can return any status, `Location`, delay or large body, and record received headers.

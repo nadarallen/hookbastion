@@ -1,3 +1,4 @@
+using System.Net;
 using HookBastion.Core.Ssrf;
 using HookBastion.Data;
 using HookBastion.Web.Api;
@@ -52,6 +53,29 @@ SsrfOptions ssrfOptions = builder.Configuration.GetSection("Ssrf").Get<SsrfOptio
 builder.Services.AddSingleton(ssrfOptions);
 builder.Services.AddSingleton<IpPolicy>();
 builder.Services.AddSingleton<UrlPolicy>();
+
+DeliveryOptions deliveryOptions = builder.Configuration.GetSection("Delivery").Get<DeliveryOptions>() ?? new DeliveryOptions();
+deliveryOptions.Validate();
+builder.Services.AddSingleton(deliveryOptions);
+builder.Services.AddSingleton<PinnedConnectionFactory>();
+builder.Services.AddSingleton<DeliveryClient>();
+builder.Services.AddHttpClient(DeliveryClient.HttpClientName, client =>
+{
+    client.Timeout = Timeout.InfiniteTimeSpan;
+})
+.ConfigurePrimaryHttpMessageHandler(sp => new SocketsHttpHandler
+{
+    AllowAutoRedirect = false,
+    UseProxy = false,
+    UseCookies = false,
+    AutomaticDecompression = DecompressionMethods.None,
+    ConnectTimeout = TimeSpan.FromSeconds(5),
+    MaxResponseHeadersLength = 16,
+    PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+    ActivityHeadersPropagator = null,
+    ConnectCallback = sp.GetRequiredService<PinnedConnectionFactory>().ConnectAsync,
+})
+.RemoveAllLoggers();
 builder.Services.AddApiKeyAuth();
 builder.Services.AddHookBastionRateLimiting();
 builder.Services.AddSingleton<AuthFailureLimiter>();

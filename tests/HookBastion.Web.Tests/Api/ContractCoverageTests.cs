@@ -256,4 +256,33 @@ public sealed class ContractCoverageTests(PostgresFixture postgres) : IClassFixt
         string deliveryId = (string)(await pubResp.ReadNodeAsync())["deliveries"]![0]!["id"]!;
         return await admin.PostAsync($"/api/v1/deliveries/{deliveryId}/replay", null, TestContext.Current.CancellationToken);
     }
+
+    [Fact]
+    public async Task UnhandledException_Returns500ProblemWithoutDetails()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Throw("boom.example.com", new InvalidOperationException("sensitive-internal-failure-marker"));
+
+        string adminKey = await TestKeys.CreateKeyAsync(factory, KeyScope.Admin);
+        using HttpClient admin = factory.CreateClient();
+        admin.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", adminKey);
+
+        using HttpResponseMessage response = await admin.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = "https://boom.example.com/hooks", eventTypes = OrderCreated },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+
+        string raw = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        Assert.DoesNotContain("sensitive-internal-failure-marker", raw, StringComparison.Ordinal);
+        Assert.DoesNotContain("InvalidOperationException", raw, StringComparison.Ordinal);
+        Assert.DoesNotContain("StackTrace", raw, StringComparison.OrdinalIgnoreCase);
+
+        JsonNode? body = JsonNode.Parse(raw);
+        Assert.Equal("https://hookbastion.dev/problems/internal", (string?)body?["type"]);
+        Assert.False(string.IsNullOrWhiteSpace((string?)body?["traceId"]));
+    }
 }

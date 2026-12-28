@@ -140,7 +140,7 @@ Estimated effort: M0 1.5 days, M1 3 days, M2 3 days, M3 3.5 days, M4 2.5 days â‰
 - Tests: `Migrations_ApplyToEmptyDatabase_Succeed`; `Deliveries_DuplicateMessageEndpoint_Violates`; `Messages_SameIdempotencyKeySameApiKey_Violates`; `Messages_NullIdempotencyKeys_DoNotConflict`; `SecretProtector_RoundTrip`; `SecretProtector_StoredValueIsNotPlaintext`; `Ready_DatabaseDown_503`.
 - Acceptance: `A-MIG`.
 
-### [ ] M2-02 API-key auth, scopes, rate limits, admin CLI
+### [x] M2-02 API-key auth, scopes, rate limits, admin CLI
 - Requirements: FR-012, SEC-008, SEC-009, SEC-012.
 - Files: `src/HookBastion.Web/Auth/*`, `src/HookBastion.Web/Cli/*`, `src/HookBastion.Web/Program.cs`, `tests/HookBastion.Web.Tests/Auth/*`, `tests/HookBastion.Web.Tests/Cli/*`.
 - Tests: `NoHeader_401`; `RevokedKey_401SameBody`; `PublishKeyOnAdminRoute_403`; `KeysCreate_PrintsOnce_StoresHashOnly`; `KeysList_NoSecrets`; `Publish_601stInWindow_429WithRetryAfter` (limit lowered in config); `Logs_NeverContainBearerSecret`.

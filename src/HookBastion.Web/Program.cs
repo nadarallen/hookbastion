@@ -1,11 +1,18 @@
 using HookBastion.Data;
 using HookBastion.Web.Api;
 using HookBastion.Web.Application;
+using HookBastion.Web.Auth;
+using HookBastion.Web.Cli;
 using HookBastion.Web.Observability;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+
+if (AdminCommands.IsAdminInvocation(args))
+{
+    return await AdminCommands.RunAsync(args);
+}
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
@@ -15,6 +22,10 @@ builder.Services.AddProblemDetails(Problems.Configure);
 builder.AddHookBastionTelemetry();
 builder.Services.AddHookBastionData();
 builder.Services.AddSingleton<SecretProtector>();
+builder.Services.AddScoped<KeyService>();
+builder.Services.AddApiKeyAuth();
+builder.Services.AddHookBastionRateLimiting();
+builder.Services.AddSingleton<AuthFailureLimiter>();
 
 string? keysPath = builder.Configuration["DataProtection:KeysPath"];
 if (!string.IsNullOrWhiteSpace(keysPath))
@@ -86,10 +97,18 @@ app.UseStatusCodePages(async statusCodeContext =>
     await Problems.CreateProblemResult(context, context.Response.StatusCode).ExecuteAsync(context);
 });
 
+app.UseMiddleware<AuthFailureLimiter>();
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseRateLimiter();
+
 app.MapGet("/health/live", () => Results.Ok());
 app.MapHealthChecks("/health/ready");
 
+_ = app.MapGroup("/api/v1").RequireAuthorization();
+
 app.Run();
+return 0;
 
 /// <summary>
 /// Partial Program class exposed as public for WebApplicationFactory in integration tests.

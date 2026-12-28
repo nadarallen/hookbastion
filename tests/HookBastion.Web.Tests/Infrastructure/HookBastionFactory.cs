@@ -20,6 +20,9 @@ public sealed class HookBastionFactory(string connectionString, IReadOnlyDiction
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("ConnectionStrings:HookBastion", connectionString);
+        builder.UseSetting("RateLimits:PublishPerMinute", "100000");
+        builder.UseSetting("RateLimits:AdminPerMinute", "100000");
+        builder.UseSetting("RateLimits:AuthFailuresPerMinute", "100000");
 
         foreach (var (key, value) in settings ?? new Dictionary<string, string>())
         {

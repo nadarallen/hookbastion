@@ -22,9 +22,24 @@ public static class Problems
     /// <summary>
     /// Creates an <see cref="IResult"/> that always writes <c>application/problem+json</c> regardless of the <c>Accept</c> header.
     /// </summary>
-    public static IResult CreateProblemResult(HttpContext context, int statusCode)
+    public static IResult CreateProblemResult(
+        HttpContext context,
+        int statusCode,
+        string? code = null,
+        string? detail = null,
+        IDictionary<string, string[]>? errors = null)
     {
-        ProblemDetails problemDetails = new() { Status = statusCode };
+        ProblemDetails problemDetails = new()
+        {
+            Status = statusCode,
+            Type = code is null ? null : $"{ProblemTypePrefix}{code}",
+            Detail = detail,
+        };
+        if (errors is not null)
+        {
+            problemDetails.Extensions["errors"] = errors;
+        }
+
         Populate(problemDetails, context);
         return Results.Json(problemDetails, statusCode: statusCode, contentType: "application/problem+json");
     }
@@ -57,7 +72,7 @@ public static class Problems
         StatusCodes.Status415UnsupportedMediaType => "unsupported-media-type",
         StatusCodes.Status429TooManyRequests => "rate-limited",
         StatusCodes.Status500InternalServerError => "internal",
-        >= 400 and < 500 => "bad-request",
+        >= 400 and < 500 => "validation-failed",
         _ => "internal"
     };
 }

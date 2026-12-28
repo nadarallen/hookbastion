@@ -26,6 +26,7 @@ builder.Services.AddHookBastionData();
 builder.Services.AddSingleton<SecretProtector>();
 builder.Services.AddScoped<KeyService>();
 builder.Services.AddScoped<EndpointService>();
+builder.Services.AddScoped<PublishService>();
 builder.Services.AddSingleton<IDnsResolver, SystemDnsResolver>();
 
 SsrfOptions ssrfOptions = builder.Configuration.GetSection("Ssrf").Get<SsrfOptions>() ?? new SsrfOptions();
@@ -121,6 +122,7 @@ app.MapHealthChecks("/health/ready");
 
 RouteGroupBuilder api = app.MapGroup("/api/v1").RequireAuthorization();
 api.MapEndpointRoutes();
+api.MapMessageRoutes();
 
 app.Run();
 return 0;

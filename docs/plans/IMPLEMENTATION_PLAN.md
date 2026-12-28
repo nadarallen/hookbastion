@@ -153,7 +153,7 @@ Estimated effort: M0 1.5 days, M1 3 days, M2 3 days, M3 3.5 days, M4 2.5 days โ
 - Tests: `Create_Valid_201WithSecretOnce` (GET afterwards has no `secret`); `Create_MetadataIp_400SsrfBlocked`; `Create_Ipv4MappedLoopback_400`; `Create_HostResolvingToPrivate_400` (FakeDnsResolver); `Create_HostResolvingMixed_400`; `Create_Unresolvable_201`; `Create_101stEndpoint_409`; `Create_BadEventType_400`; `Patch_NullField_400`; `Patch_UrlToPrivate_400`; `Delete_CancelsPendingDeliveries`; `Get_Deleted_404`; `Responses_NeverContainSecretAfterCreate`.
 - Acceptance: `A-NET`.
 
-### [ ] M2-04 Publish API: idempotency and fan-out in one transaction
+### [x] M2-04 Publish API: idempotency and fan-out in one transaction
 - Requirements: FR-004, FR-005, SEC-010, NFR-009.
 - Files: `src/HookBastion.Web/Api/MessagesApi.cs`, `src/HookBastion.Web/Application/PublishService.cs`, `tests/HookBastion.Web.Tests/Api/PublishTests.cs`.
 - Behaviour: ARCHITECTURE ยง5.1.

@@ -42,3 +42,17 @@ public sealed record PageResponse<T>(
     int Page,
     int PageSize,
     int TotalCount);
+
+/// <summary>
+/// Delivery summary returned inside <see cref="PublishResultResponse"/>.
+/// </summary>
+public sealed record PublishDeliveryResponse(
+    Guid Id,
+    Guid EndpointId);
+
+/// <summary>
+/// Response body for <c>POST /api/v1/messages</c>.
+/// </summary>
+public sealed record PublishResultResponse(
+    Guid MessageId,
+    IReadOnlyList<PublishDeliveryResponse> Deliveries);

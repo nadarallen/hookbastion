@@ -227,6 +227,7 @@ HookBastion is **not production-hardened**:
 
 ## Documentation
 
+- [Learning Guide](docs/LEARNING.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [API Contracts](docs/API_CONTRACTS.md)
 - [Implementation Plan](docs/plans/IMPLEMENTATION_PLAN.md)

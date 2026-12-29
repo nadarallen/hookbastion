@@ -9,15 +9,15 @@ It accepts events over HTTP, stores them in a PostgreSQL transactional outbox, a
 One ASP.NET Core process hosts the admin/publish API and a `BackgroundService` delivery worker. PostgreSQL is both the store and the queue. Several instances can run at once; row leases with `FOR UPDATE SKIP LOCKED` keep them from delivering the same attempt together.
 
 ```text
- producer ──POST /api/v1/messages──▶ ┌──────────── HookBastion.Web ─────────────┐
+ producer ──POST /api/v1/messages──▶ ┌─────────────────── HookBastion.Web ─────────────────────┐
  (curl, sarifdesk)   Bearer hb_…     │ API ─▶ PublishService ──one tx──▶ messages + deliveries │──▶ PostgreSQL 17
- admin ──/api/v1/endpoints…────────▶ │                                          │      ▲
-                                     │ DeliveryWorker (BackgroundService)       │      │ claim (SKIP LOCKED), lease
-                                     │   └▶ DeliveryProcessor ─▶ DeliveryClient ─┼──────┘ record attempt, reschedule
-                                     │          sign (Standard Webhooks)        │
-                                     │          SsrfGuard: URL policy + pinned  │
-                                     │          ConnectCallback + redirect loop │──HTTPS──▶ subscriber endpoint
-                                     └───────────── OTel (OTLP, optional) ──────┘
+ admin ──/api/v1/endpoints…────────▶ │                                                         │      ▲
+                                     │ DeliveryWorker (BackgroundService)                      │      │ claim (SKIP LOCKED), lease
+                                     │   └▶ DeliveryProcessor ─▶ DeliveryClient ───────────────┼──────┘ record attempt, reschedule
+                                     │          sign (Standard Webhooks)                       │
+                                     │          SsrfGuard: URL policy + pinned                 │
+                                     │          ConnectCallback + redirect loop                │──HTTPS──▶ subscriber endpoint
+                                     └──────────────────── OTel (OTLP, optional) ──────────────┘
 ```
 
 ## Quickstart
@@ -115,7 +115,6 @@ import hmac
 import time
 
 TOLERANCE_SECONDS = 300
-seen_ids: set[str] = set()
 
 
 def verify_webhook(secret: str, headers: dict[str, str], raw_body: bytes) -> bool:
@@ -134,9 +133,6 @@ def verify_webhook(secret: str, headers: dict[str, str], raw_body: bytes) -> boo
     if abs(int(time.time()) - timestamp) > TOLERANCE_SECONDS:
         return False
 
-    if msg_id in seen_ids:
-        return False
-
     signed_content = f"{msg_id}.{timestamp}.".encode("utf-8") + raw_body
     expected = hmac.new(key, signed_content, hashlib.sha256).digest()
 
@@ -148,10 +144,26 @@ def verify_webhook(secret: str, headers: dict[str, str], raw_body: bytes) -> boo
         except Exception:
             continue
         if len(candidate) == len(expected) and hmac.compare_digest(expected, candidate):
-            seen_ids.add(msg_id)
             return True
 
     return False
+
+
+seen_ids: set[str] = set()
+
+
+def handle_webhook(secret: str, headers: dict[str, str], raw_body: bytes) -> int:
+    if not verify_webhook(secret, headers, raw_body):
+        return 401
+
+    msg_id = {k.lower(): v for k, v in headers.items()}["webhook-id"]
+    if msg_id in seen_ids:
+        return 204
+
+    process_event(raw_body)
+    # In a real service, record msg_id in the same database transaction as the work.
+    seen_ids.add(msg_id)
+    return 204
 ```
 
 ## SSRF design

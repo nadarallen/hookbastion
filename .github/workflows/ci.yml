@@ -16,6 +16,7 @@ concurrency:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -35,6 +36,49 @@ jobs:
       - name: Test
         run: dotnet test --no-build --collect:"XPlat Code Coverage"
 
+      - name: Check core coverage
+        run: |
+          python3 - <<'PY'
+          import glob
+          import sys
+          import xml.etree.ElementTree as ET
+
+          files = sorted(glob.glob("tests/**/TestResults/**/coverage.cobertura.xml", recursive=True))
+          if not files:
+              print("ERROR: No coverage.cobertura.xml files found.", file=sys.stderr)
+              sys.exit(1)
+
+          found_package = False
+          lines: dict[tuple[str, str], bool] = {}
+
+          for path in files:
+              tree = ET.parse(path)
+              root = tree.getroot()
+              for pkg in root.findall(".//package"):
+                  if pkg.attrib.get("name") != "HookBastion.Core":
+                      continue
+                  found_package = True
+                  for cls in pkg.findall(".//class"):
+                      # Reports name the same file relative to the project or to the repository.
+                      filename = cls.attrib.get("filename", "").split("src/HookBastion.Core/")[-1]
+                      for line in cls.findall("./lines/line"):
+                          num = line.attrib.get("number", "")
+                          hits = int(line.attrib.get("hits", "0"))
+                          key = (filename, num)
+                          lines[key] = lines.get(key, False) or (hits > 0)
+
+          if not found_package or not lines:
+              print("ERROR: No HookBastion.Core coverage lines found.", file=sys.stderr)
+              sys.exit(1)
+
+          covered = sum(1 for v in lines.values() if v)
+          total = len(lines)
+          pct = (covered / total) * 100.0
+          print(f"HookBastion.Core line coverage: {pct:.2f}% ({covered}/{total})")
+          if pct < 85.0:
+              sys.exit(1)
+          PY
+
       - name: Upload coverage
         uses: actions/upload-artifact@v4
         with:
@@ -50,3 +94,40 @@ jobs:
           if grep -q "has the following vulnerable packages" vulnerable-packages.txt; then
             exit 1
           fi
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build HookBastion.Web image
+        run: docker build -f Dockerfile -t hookbastion-web:ci .
+
+      - name: Build HookBastion.DemoReceiver image
+        run: docker build -f samples/HookBastion.DemoReceiver/Dockerfile -t hookbastion-demo-receiver:ci .
+
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate throwaway Postgres password
+        run: |
+          POSTGRES_PASSWORD=$(openssl rand -hex 24)
+          echo "::add-mask::$POSTGRES_PASSWORD"
+          echo "POSTGRES_PASSWORD=$POSTGRES_PASSWORD" >> "$GITHUB_ENV"
+
+      - name: Start compose stack
+        run: docker compose up -d --build --wait
+
+      - name: Run demo script
+        run: bash scripts/demo.sh
+
+      - name: Check health
+        run: curl -fsS http://127.0.0.1:8081/health/ready
+
+      - name: Tear down compose stack
+        if: always()
+        run: docker compose down -v

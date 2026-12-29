@@ -215,7 +215,7 @@ Estimated effort: M0 1.5 days, M1 3 days, M2 3 days, M3 3.5 days, M4 2.5 days â‰
 - Tests: `shellcheck scripts/demo.sh` if available (else UNVERIFIED); `A-DEMO` itself is the integration test.
 - Acceptance: `A-DEMO`. DoD: app and receiver run as non-root; ports bound to `127.0.0.1`; script output (pasted in the report) shows: 400 for metadata URL, 400 for mapped loopback, success after 2 retries, one dead-letter, replay accepted.
 
-### [ ] M4-02 CI hardening
+### [x] M4-02 CI hardening
 - Requirements: NFR-003, SEC-013.
 - Files: `.github/workflows/ci.yml`.
 - Behaviour: Core line coverage gate â‰¥ 85 % (inline `python3` over Cobertura XML); `docker build` job for both images (no push); a `demo` job running `A-DEMO`'s compose part on `ubuntu-latest`.

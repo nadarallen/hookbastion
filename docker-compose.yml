@@ -67,7 +67,7 @@ services:
       - demo
 
   jaeger:
-    image: jaegertracing/jaeger:2
+    image: jaegertracing/jaeger:2.23.0
     profiles:
       - observability
     ports:

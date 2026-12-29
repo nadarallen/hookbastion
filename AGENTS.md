@@ -76,7 +76,7 @@ Test only:
 - `Microsoft.AspNetCore.Mvc.Testing` 10.0.16, `Testcontainers.PostgreSql` 4.17.0
 - `Microsoft.Extensions.TimeProvider.Testing` 10.11.1, `coverlet.collector` 10.1.1
 Tools: `dotnet-ef` 10.0.16 (local tool manifest).
-Container images: `mcr.microsoft.com/dotnet/sdk:10.0`, `mcr.microsoft.com/dotnet/aspnet:10.0`, `postgres:17-alpine`, `jaegertracing/jaeger:2` (optional profile).
+Container images: `mcr.microsoft.com/dotnet/sdk:10.0`, `mcr.microsoft.com/dotnet/aspnet:10.0`, `postgres:17-alpine`, `jaegertracing/jaeger:2.23.0` (optional profile).
 CI actions: `actions/checkout@v4`, `actions/setup-dotnet@v4`, `actions/upload-artifact@v4`.
 **Not allowed**: Polly / `Microsoft.Extensions.Http.Resilience`, `OpenTelemetry.Instrumentation.Http`,
 Prometheus exporters, any IP-range or SSRF library, FluentAssertions, Moq, NSubstitute, FluentValidation,

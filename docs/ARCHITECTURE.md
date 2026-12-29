@@ -225,7 +225,7 @@ sarifdesk's design (independent code, no shared package). Policies: `Publish` (s
 ## 9. Observability
 - `ActivitySource("HookBastion")`: `message.publish`, `delivery.claim`, `webhook.deliver` (§6.3 tags).
 - `Meter("HookBastion")`: counter `hookbastion.delivery.attempts` (tag `outcome`), histogram `hookbastion.delivery.duration` (s), observable gauge `hookbastion.outbox.oldest_pending_age` (s), counter `hookbastion.ssrf.blocked` (tag `reason`).
-- OTLP export only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; compose profile `observability` runs `jaegertracing/jaeger:2` on `127.0.0.1:16686`.
+- OTLP export only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; compose profile `observability` runs `jaegertracing/jaeger:2.23.0` on `127.0.0.1:16686`.
 - `/health/live`; `/health/ready` = DB reachable and the worker loop ticked within the last 30 s (when enabled).
 
 ## 10. Configuration

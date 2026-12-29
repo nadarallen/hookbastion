@@ -1,0 +1,89 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: hookbastion
+      POSTGRES_DB: hookbastion
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hookbastion -d hookbastion"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    networks:
+      - demo
+
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["migrate"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ConnectionStrings__HookBastion: Host=db;Database=hookbastion;Username=hookbastion;Password=${POSTGRES_PASSWORD:?set it in .env}
+    restart: "no"
+    networks:
+      - demo
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:8081:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      ConnectionStrings__HookBastion: Host=db;Database=hookbastion;Username=hookbastion;Password=${POSTGRES_PASSWORD:?set it in .env}
+      DataProtection__KeysPath: /var/lib/hookbastion/keys
+      Ssrf__AllowHttp: "true" # DEMO ONLY
+      Ssrf__AllowedCidrs__0: "172.30.0.0/24" # DEMO ONLY
+      Delivery__Base: "00:00:01"
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    volumes:
+      - dpkeys:/var/lib/hookbastion/keys
+    networks:
+      - demo
+
+  receiver:
+    build:
+      context: .
+      dockerfile: samples/HookBastion.DemoReceiver/Dockerfile
+    entrypoint:
+      - sh
+      - -c
+      - "while [ ! -f /run/hookbastion/secret ]; do sleep 0.2; done; exec dotnet HookBastion.DemoReceiver.dll"
+    tmpfs:
+      - /run/hookbastion:rw,noexec,nosuid,size=1m,uid=1654,gid=1654,mode=0700
+    environment:
+      Receiver__SecretFile: /run/hookbastion/secret
+      Receiver__FailFirst: "2"
+    networks:
+      - demo
+
+  jaeger:
+    image: jaegertracing/jaeger:2
+    profiles:
+      - observability
+    ports:
+      - "127.0.0.1:16686:16686"
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+    networks:
+      - demo
+
+volumes:
+  pgdata:
+  dpkeys:
+
+networks:
+  demo:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24

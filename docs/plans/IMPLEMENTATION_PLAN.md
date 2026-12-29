@@ -207,10 +207,11 @@ Estimated effort: M0 1.5 days, M1 3 days, M2 3 days, M3 3.5 days, M4 2.5 days โ
 
 # M4: Demo, documentation, interview readiness
 
-### [ ] M4-01 Dockerfile, compose and `scripts/demo.sh`
+### [x] M4-01 Dockerfile, compose and `scripts/demo.sh`
 - Requirements: NFR-011, FR-014.
 - Files: `Dockerfile`, `samples/HookBastion.DemoReceiver/Dockerfile`, `docker-compose.yml`, `scripts/demo.sh`, `.env.example`, `README.md` (demo section only).
 - Behaviour: ARCHITECTURE ยง11. The demo script hands the endpoint secret to the receiver through a file in a shared tmpfs volume written by the script, never committed and never echoed.
+> Note: `receiver` uses its own `tmpfs` mount (`/run/hookbastion`, mode `0700`, uid `1654`) rather than a shared tmpfs volume because a shared tmpfs volume is emptied when no container uses it and `DemoReceiverApp` requires `Receiver:SecretFile` at startup; `scripts/demo.sh` pipes the secret over stdin after registering the endpoint.
 - Tests: `shellcheck scripts/demo.sh` if available (else UNVERIFIED); `A-DEMO` itself is the integration test.
 - Acceptance: `A-DEMO`. DoD: app and receiver run as non-root; ports bound to `127.0.0.1`; script output (pasted in the report) shows: 400 for metadata URL, 400 for mapped loopback, success after 2 retries, one dead-letter, replay accepted.
 

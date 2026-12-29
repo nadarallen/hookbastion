@@ -221,7 +221,7 @@ Estimated effort: M0 1.5 days, M1 3 days, M2 3 days, M3 3.5 days, M4 2.5 days �
 - Behaviour: Core line coverage gate ≥ 85 % (inline `python3` over Cobertura XML); `docker build` job for both images (no push); a `demo` job running `A-DEMO`'s compose part on `ubuntu-latest`.
 - Acceptance: `A-NET` and the coverage parse run locally.
 
-### [ ] M4-03 README
+### [x] M4-03 README
 - Requirements: NFR-007, NFR-009, NFR-011.
 - Files: `README.md`, `docs/screenshots/*` (terminal screenshots of the demo and a Jaeger trace; optional `docs/screenshots/demo.gif`).
 - Behaviour: pitch; architecture diagram (from ARCHITECTURE §1); quickstart; demo walkthrough; publishing and verifying webhooks (curl + receiver verification snippet); SSRF design summary with the address table and the DNS-rebinding explanation; delivery semantics (at-least-once, unordered, retry schedule table); "why not Svix or Hookdeck?"; link to pinhttpx; "use with sarifdesk" recipe; limitations ("not production-hardened", key ring at rest); licence. If a GIF cannot be recorded, leave a TODO for the coordinator and report it.

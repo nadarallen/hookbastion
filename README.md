@@ -2,38 +2,236 @@
 
 SSRF-safe, signed, retrying webhook delivery service on ASP.NET Core 10 and PostgreSQL.
 
-**Status:** M0: skeleton only, nothing is delivered yet.
+It accepts events over HTTP, stores them in a PostgreSQL transactional outbox, and delivers them to subscriber endpoints with Standard Webhooks v1 signatures, exponential backoff, and connect-time IP pinning.
 
-## Requirements
+## Architecture
 
-- .NET SDK 10.0.405+
-- Docker (for later milestones)
+One ASP.NET Core process hosts the admin/publish API and a `BackgroundService` delivery worker. PostgreSQL is both the store and the queue. Several instances can run at once; row leases with `FOR UPDATE SKIP LOCKED` keep them from delivering the same attempt together.
 
-## Commands
-
-- Build: `dotnet build -warnaserror`
-- Test: `dotnet test`
-- Run: `dotnet run --project src/HookBastion.Web`
-
-## Demo
-
-Copy `.env.example` to `.env`, set `POSTGRES_PASSWORD` (for example with `openssl rand -hex 24`), then start the stack and run the demo script:
-
-```sh
-docker compose up -d --build --wait
-bash scripts/demo.sh
+```text
+ producer ──POST /api/v1/messages──▶ ┌──────────── HookBastion.Web ─────────────┐
+ (curl, sarifdesk)   Bearer hb_…     │ API ─▶ PublishService ──one tx──▶ messages + deliveries │──▶ PostgreSQL 17
+ admin ──/api/v1/endpoints…────────▶ │                                          │      ▲
+                                     │ DeliveryWorker (BackgroundService)       │      │ claim (SKIP LOCKED), lease
+                                     │   └▶ DeliveryProcessor ─▶ DeliveryClient ─┼──────┘ record attempt, reschedule
+                                     │          sign (Standard Webhooks)        │
+                                     │          SsrfGuard: URL policy + pinned  │
+                                     │          ConnectCallback + redirect loop │──HTTPS──▶ subscriber endpoint
+                                     └───────────── OTel (OTLP, optional) ──────┘
 ```
 
-## Configuration
+## Quickstart
 
-- `DataProtection__KeysPath`: required outside Development. All instances that share a database must share this folder; an instance that cannot decrypt an endpoint's secret keeps claiming its deliveries, and each lease runs out until the attempts are used up.
+Requirements: Docker and Docker Compose (or .NET SDK 10.0.405+ for local builds).
+
+1. Clone the repository and create `.env`:
+
+   ```sh
+   git clone https://github.com/nadarallen/hookbastion.git
+   cd hookbastion
+   cp .env.example .env
+   ```
+
+2. Set `POSTGRES_PASSWORD` in `.env` (for example with `openssl rand -hex 24`).
+
+3. Start the stack and run the end-to-end demo:
+
+   ```sh
+   docker compose up -d --build --wait
+   bash scripts/demo.sh
+   ```
+
+4. Stop and delete all containers, volumes, and local config when finished:
+
+   ```sh
+   docker compose down -v
+   rm -f .env
+   ```
+
+### Local .NET commands
+
+```sh
+dotnet restore && dotnet tool restore
+dotnet build -warnaserror
+dotnet test
+dotnet run --project src/HookBastion.Web
+```
+
+Running outside `Development` requires `ConnectionStrings__HookBastion` and `DataProtection__KeysPath`.
+
+### Admin CLI
+
+The `HookBastion.Web` binary also runs database migrations and API key management:
+
+```sh
+docker compose run --rm -T app migrate
+docker compose run --rm -T app keys create --name my-producer --scope publish
+docker compose run --rm -T app keys list
+docker compose run --rm -T app keys revoke <keyId>
+```
+
+Available scopes are `publish` and `admin` (comma-separated for both).
+
+## Demo walkthrough
+
+`scripts/demo.sh` exercises the full delivery pipeline against a local receiver container:
+
+1. Creates temporary `admin` and `publish` API keys (and revokes them on exit).
+2. Verifies SSRF rejection: `169.254.169.254` and `[::ffff:127.0.0.1]` both return `400 ssrf-blocked`.
+3. Registers the demo receiver, passes its signing secret via tmpfs, and publishes a `demo.ping` event.
+4. Waits for the receiver to fail twice with `503` and succeed on the third attempt.
+5. Publishes to a rejecting endpoint (`400`), confirms the delivery is dead-lettered, and replays it (`202`).
+
+![Terminal output of scripts/demo.sh showing SSRF blocks, retry recovery, dead-lettering, and replay](docs/screenshots/demo.png)
+
+To inspect traces in Jaeger, start the optional `observability` profile with `OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4317` in `.env`:
+
+```sh
+docker compose --profile observability up -d --build --wait
+```
+
+Jaeger UI is available at `http://127.0.0.1:16686`.
+
+![Jaeger trace timeline for a HookBastion API request](docs/screenshots/trace.png)
+
+## Publishing and verifying webhooks
+
+Publish an event using a `publish`-scoped API key:
+
+```sh
+curl -fsS -X POST http://127.0.0.1:8081/api/v1/messages \
+  -H "Authorization: Bearer $HOOKBASTION_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: evt-001" \
+  -d '{"eventType":"order.created","payload":{"orderId":"123"}}'
+```
+
+Every delivery attempt is signed per Standard Webhooks v1 using `webhook-id`, `webhook-timestamp`, and `webhook-signature` (`v1,<base64>`). Receivers should verify the signature against the **raw request body bytes**, enforce a 5-minute timestamp tolerance, use constant-time comparison, and deduplicate on `webhook-id`:
+
+```python
+import base64
+import hashlib
+import hmac
+import time
+
+TOLERANCE_SECONDS = 300
+seen_ids: set[str] = set()
+
+
+def verify_webhook(secret: str, headers: dict[str, str], raw_body: bytes) -> bool:
+    if not secret.startswith("whsec_"):
+        return False
+    key = base64.b64decode(secret[len("whsec_"):])
+
+    norm = {k.lower(): v for k, v in headers.items()}
+    msg_id = norm.get("webhook-id", "")
+    ts_str = norm.get("webhook-timestamp", "")
+    sig_header = norm.get("webhook-signature", "")
+    if not msg_id or not ts_str or not sig_header or "." in msg_id or not ts_str.isdigit():
+        return False
+
+    timestamp = int(ts_str)
+    if abs(int(time.time()) - timestamp) > TOLERANCE_SECONDS:
+        return False
+
+    if msg_id in seen_ids:
+        return False
+
+    signed_content = f"{msg_id}.{timestamp}.".encode("utf-8") + raw_body
+    expected = hmac.new(key, signed_content, hashlib.sha256).digest()
+
+    for token in sig_header.split():
+        if not token.startswith("v1,"):
+            continue
+        try:
+            candidate = base64.b64decode(token[3:], validate=True)
+        except Exception:
+            continue
+        if len(candidate) == len(expected) and hmac.compare_digest(expected, candidate):
+            seen_ids.add(msg_id)
+            return True
+
+    return False
+```
+
+## SSRF design
+
+HookBastion treats all subscriber URLs as untrusted and enforces three layers:
+
+1. **Registration**: `UrlPolicy` and `IpPolicy` reject non-`https` URLs (unless `Ssrf:AllowHttp` is enabled for tests/demo), userinfo, fragments, disallowed ports, `localhost`, ambiguous numeric hosts, and IP literals in blocked ranges.
+2. **Connect-time IP pinning**: `PinnedConnectionFactory` (`SocketsHttpHandler.ConnectCallback`) resolves the hostname via `IDnsResolver`, blocks if the result is empty or **any** returned address is in a blocked range, and opens the `Socket` directly to the first vetted IP. `HttpClient` still sends the original hostname for `Host` and TLS SNI/certificate validation. Because the IP is checked inside the callback that opens the socket, there is no TOCTOU window for DNS rebinding.
+3. **Manual redirect loop**: `AllowAutoRedirect` and `UseProxy` are both `false`. Only `307` and `308` redirects are followed (up to `Ssrf:MaxRedirects`, default `3`), and each hop re-runs `UrlPolicy` and connect-time IP pinning.
+
+| IPv4 blocked | IPv6 blocked |
+|---|---|
+| `0.0.0.0/8` this-network | `::/128` unspecified, `::1/128` loopback |
+| `10.0.0.0/8` private | `::/96` IPv4-compatible (deprecated) |
+| `100.64.0.0/10` CGNAT | `64:ff9b:1::/48` local-use NAT64 |
+| `127.0.0.0/8` loopback | `100::/64` discard |
+| `169.254.0.0/16` link-local incl. `169.254.169.254` metadata | `2001::/32` Teredo, `2001::/23` IETF protocol assignments |
+| `172.16.0.0/12` private | `2001:db8::/32`, `3fff::/20` documentation |
+| `192.0.0.0/24` IETF protocol assignments | `2002::/16` 6to4 |
+| `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` documentation | `fc00::/7` unique local incl. `fd00:ec2::254` metadata |
+| `192.88.99.0/24` 6to4 relay | `fe80::/10` link-local, `fec0::/10` site-local |
+| `192.168.0.0/16` private | `ff00::/8` multicast |
+| `198.18.0.0/15` benchmarking | anything outside `2000::/3` |
+| `224.0.0.0/4` multicast, `240.0.0.0/4` reserved, `255.255.255.255/32` | |
+
+IPv4-mapped (`::ffff:a.b.c.d`) and NAT64 (`64:ff9b::/96`) addresses are evaluated against their embedded IPv4 address. `169.254.169.254` and `fd00:ec2::254` remain blocked even when `Ssrf:AllowedCidrs` is configured.
+
+## Delivery semantics
+
+Delivery is **at-least-once** and **unordered**. A delivery can be attempted more than once if a worker lease expires before the attempt is recorded, so receivers must deduplicate on `webhook-id`.
+
+Retryable failures (`5xx`, `408`, `429`, timeouts, network errors) are rescheduled with exponential backoff and equal jitter (`d = min(Cap, Base * 2^(attempt - 1))`, then `d/2 + random * d/2`), honouring `Retry-After` when present. With the default `DeliveryOptions` (`Base = 10s`, `Cap = 1h`, `MaxAttempts = 8`):
+
+| Failed attempt | Nominal delay | Actual delay (with equal jitter) |
+|---|---|---|
+| 1 | 10s | 5s – 10s |
+| 2 | 20s | 10s – 20s |
+| 3 | 40s | 20s – 40s |
+| 4 | 80s | 40s – 80s |
+| 5 | 2m 40s | 1m 20s – 2m 40s |
+| 6 | 5m 20s | 2m 40s – 5m 20s |
+| 7 | 10m 40s | 5m 20s – 10m 40s |
+| 8 | — | Dead-lettered |
+
+Non-retryable failures (such as `400` or SSRF blocks) dead-letter immediately. Dead-lettered deliveries can be replayed via `POST /api/v1/deliveries/{id}/replay`.
+
+## Why not Svix or Hookdeck?
+
+Svix and Hookdeck do far more: hosted control planes, customer-facing portals, payload transformations, and multi-region routing. HookBastion is a small, self-hosted .NET and PostgreSQL service focused on SSRF-safe delivery, transactional outbox leases, and Standard Webhooks signing.
+
+For the same connect-time address-pinning pattern in Python, see [pinhttpx](https://github.com/nadarallen/pinhttpx).
+
+## Use with sarifdesk
+
+[sarifdesk](https://github.com/nadarallen/sarifdesk) can notify downstream tools when scan findings change by publishing `sarifdesk.findings.changed` events to HookBastion:
+
+```sh
+curl -fsS -X POST http://127.0.0.1:8081/api/v1/messages \
+  -H "Authorization: Bearer $HOOKBASTION_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"eventType":"sarifdesk.findings.changed","payload":{"repo":"example/app","added":2,"fixed":1}}'
+```
+
+The publishing integration inside sarifdesk itself is optional and not built yet.
+
+## Limitations
+
+HookBastion is **not production-hardened**:
+
+- **Key ring at rest**: endpoint signing secrets are encrypted with ASP.NET Core Data Protection (`DataProtection__KeysPath`). All instances sharing a database must share this folder; there is no KMS/HSM envelope encryption.
+- **Single-region**: relies on a single PostgreSQL primary for the transactional outbox.
+- **No dashboard**: management is via the HTTP API and CLI only.
 
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md)
+- [API Contracts](docs/API_CONTRACTS.md)
 - [Implementation Plan](docs/plans/IMPLEMENTATION_PLAN.md)
 - [Architecture Decision Records](docs/decisions)
 
 ## License
 
-MIT
+[MIT](LICENSE)

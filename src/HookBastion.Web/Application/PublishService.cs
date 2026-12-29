@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -6,6 +7,7 @@ using HookBastion.Core.Delivery;
 using HookBastion.Data;
 using HookBastion.Data.Entities;
 using HookBastion.Web.Api;
+using HookBastion.Web.Observability;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using DeliveryEntity = HookBastion.Data.Entities.Delivery;
@@ -32,6 +34,7 @@ public sealed class PublishService(
         JsonElement payload,
         CancellationToken ct)
     {
+        using Activity? activity = Telemetry.ActivitySource.StartActivity("message.publish");
         byte[] requestSha256 = SHA256.HashData(rawBody.Span);
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -137,11 +140,16 @@ public sealed class PublishService(
         Guid apiKeyId,
         CancellationToken ct)
     {
-        bool exists = await db.Endpoints
-            .AsNoTracking()
-            .AnyAsync(e => e.Id == endpointId && e.DeletedAt == null, ct);
+        using Activity? activity = Telemetry.ActivitySource.StartActivity("message.publish");
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
 
-        if (!exists)
+        // The row lock keeps a concurrent delete waiting until the new delivery is visible to it.
+        List<Guid> found = await db.Endpoints
+            .FromSql($"SELECT * FROM endpoints WHERE id = {endpointId} AND deleted_at IS NULL FOR SHARE")
+            .Select(e => e.Id)
+            .ToListAsync(ct);
+
+        if (found.Count == 0)
         {
             return new EndpointService.ServiceResult<PublishResultResponse>(
                 null,
@@ -183,6 +191,7 @@ public sealed class PublishService(
         });
 
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
 
         return new EndpointService.ServiceResult<PublishResultResponse>(
             new PublishResultResponse(messageId, [new PublishDeliveryResponse(deliveryId, endpointId)]),

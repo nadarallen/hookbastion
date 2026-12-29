@@ -430,38 +430,127 @@ public sealed class DeliveryClientTests
     }
 
     [Fact]
-    public async Task Send_ProxyEnvVarSet_Ignored()
+    public void DeliveryHandler_KeepsItsSafetySettings()
+    {
+        // Checked on the handler that is really built: proxy variables are read once per process,
+        // so a test that sets one proves nothing.
+        using ServiceProvider sp = BuildServices(new FakeDnsResolver(), 8080);
+        HttpMessageHandler handler = sp.GetRequiredService<IHttpMessageHandlerFactory>()
+            .CreateHandler(DeliveryClient.HttpClientName);
+        while (handler is DelegatingHandler { InnerHandler: { } inner })
+        {
+            handler = inner;
+        }
+
+        SocketsHttpHandler sockets = Assert.IsType<SocketsHttpHandler>(handler);
+        Assert.False(sockets.UseProxy);
+        Assert.False(sockets.AllowAutoRedirect);
+        Assert.False(sockets.UseCookies);
+        Assert.NotNull(sockets.ConnectCallback);
+        Assert.Null(sockets.ActivityHeadersPropagator);
+        Assert.Equal(DecompressionMethods.None, sockets.AutomaticDecompression);
+        Assert.Equal(TimeSpan.FromSeconds(5), sockets.ConnectTimeout);
+        Assert.Equal(16, sockets.MaxResponseHeadersLength);
+    }
+
+    [Fact]
+    public async Task Send_ResponseHeadersOver16KiB_FailsWithoutReadingThem()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
-        await using TestReceiver receiver = await TestReceiver.StartAsync(async ctx =>
+        await using TestReceiver receiver = await TestReceiver.StartAsync(ctx =>
         {
             ctx.Response.StatusCode = 200;
-            await ctx.Response.WriteAsync("direct", ct);
+            ctx.Response.Headers["X-Filler"] = new string('a', 17 * 1024);
+            return Task.CompletedTask;
         }, ct: ct);
+        FakeDnsResolver dns = new();
+        dns.Map("receiver.test", IPAddress.Loopback);
+        using ServiceProvider sp = BuildServices(dns, receiver.Port);
 
-        string? previous = Environment.GetEnvironmentVariable("HTTPS_PROXY");
-        Environment.SetEnvironmentVariable("HTTPS_PROXY", "http://127.0.0.1:1");
-        try
+        DeliveryAttemptResult result = await sp.GetRequiredService<DeliveryClient>().SendAsync(
+            $"http://receiver.test:{receiver.Port}/big",
+            RandomNumberGenerator.GetBytes(32),
+            "msg_headers",
+            "{}"u8.ToArray(),
+            ct);
+
+        Assert.NotEqual(AttemptOutcome.Success, result.Outcome);
+        Assert.Null(result.HttpStatus);
+    }
+
+    [Theory]
+    [InlineData("http://0x7f000001:{0}/x", "ambiguous-numeric-host")]
+    [InlineData("http://2130706433:{0}/x", "ambiguous-numeric-host")]
+    [InlineData("//0x7f000001:{0}/x", "ambiguous-numeric-host")]
+    [InlineData("/\\receiver.test:{0}/x", "url-invalid-chars")]
+    [InlineData("http://user@receiver.test:{0}/x", "userinfo-not-allowed")]
+    public async Task Send_307ToDisguisedHost_SsrfBlocked(string location, string reason)
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await using TestReceiver receiver = await TestReceiver.StartAsync(ctx =>
         {
-            FakeDnsResolver dns = new();
-            dns.Map("receiver.test", IPAddress.Loopback);
-            using ServiceProvider sp = BuildServices(dns, receiver.Port);
-            DeliveryClient client = sp.GetRequiredService<DeliveryClient>();
+            ctx.Response.StatusCode = 307;
+            ctx.Response.Headers.Location = location.Replace(
+                "{0}", ctx.Connection.LocalPort.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            return Task.CompletedTask;
+        }, ct: ct);
+        FakeDnsResolver dns = new();
+        dns.Map("receiver.test", IPAddress.Loopback);
+        using ServiceProvider sp = BuildServices(dns, receiver.Port);
 
-            DeliveryAttemptResult result = await client.SendAsync(
-                $"http://receiver.test:{receiver.Port}/proxy",
-                RandomNumberGenerator.GetBytes(32),
-                "msg_12",
-                "{}"u8.ToArray(),
-                ct);
+        DeliveryAttemptResult result = await sp.GetRequiredService<DeliveryClient>().SendAsync(
+            $"http://receiver.test:{receiver.Port}/start",
+            RandomNumberGenerator.GetBytes(32),
+            "msg_disguised",
+            "{}"u8.ToArray(),
+            ct);
 
-            Assert.Equal(AttemptOutcome.Success, result.Outcome);
-            Assert.Equal("direct", result.ResponseSnippet);
-        }
-        finally
+        Assert.Equal(AttemptOutcome.SsrfBlocked, result.Outcome);
+        Assert.Equal(reason, result.SsrfReason);
+        Assert.Equal(1, receiver.RequestCount);
+    }
+
+    [Theory]
+    [InlineData("/final?a=1")]
+    [InlineData("final?a=1")]
+    [InlineData("//receiver.test:{0}/final?a=1")]
+    public async Task Send_307RelativeLocation_Followed(string location)
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await using TestReceiver receiver = await TestReceiver.StartAsync(ctx =>
         {
-            Environment.SetEnvironmentVariable("HTTPS_PROXY", previous);
-        }
+            bool final = ctx.Request.Path == "/final" && ctx.Request.QueryString.Value == "?a=1";
+            ctx.Response.StatusCode = final ? 200 : 307;
+            if (!final)
+            {
+                ctx.Response.Headers.Location = location.Replace(
+                    "{0}", ctx.Connection.LocalPort.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            }
+
+            return Task.CompletedTask;
+        }, ct: ct);
+        FakeDnsResolver dns = new();
+        dns.Map("receiver.test", IPAddress.Loopback);
+        using ServiceProvider sp = BuildServices(dns, receiver.Port);
+
+        DeliveryAttemptResult result = await sp.GetRequiredService<DeliveryClient>().SendAsync(
+            $"http://receiver.test:{receiver.Port}/start",
+            RandomNumberGenerator.GetBytes(32),
+            "msg_relative",
+            "{}"u8.ToArray(),
+            ct);
+
+        Assert.Equal(AttemptOutcome.Success, result.Outcome);
+        Assert.Equal(1, result.RedirectHops);
+    }
+
+    [Fact]
+    public void DeliveryOptions_LeaseTooShortForABatch_Rejected()
+    {
+        new DeliveryOptions().Validate();
+        new DeliveryOptions { BatchSize = 40 }.Validate();
+        Assert.Throws<InvalidOperationException>(() => new DeliveryOptions { BatchSize = 41 }.Validate());
+        Assert.Throws<InvalidOperationException>(() => new DeliveryOptions { MaxConcurrency = 1 }.Validate());
     }
 
     [Fact]

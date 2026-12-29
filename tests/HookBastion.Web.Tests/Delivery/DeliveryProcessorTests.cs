@@ -443,6 +443,36 @@ public sealed class DeliveryProcessorTests(PostgresFixture postgres) : IClassFix
     }
 
     [Fact]
+    public async Task RunOnce_AttemptNoLongerFitsIntoLease_NotSent()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await postgres.ResetAsync();
+        HookBastionFactory? running = null;
+        await using TestReceiver receiver = await TestReceiver.StartAsync(ctx =>
+        {
+            // The first receiver takes so long that the lease (60 s) ends within the next attempt (10 s).
+            running!.Time.Advance(TimeSpan.FromSeconds(51));
+            ctx.Response.StatusCode = 200;
+            return Task.CompletedTask;
+        }, ct: ct);
+        await using HookBastionFactory factory = CreateFactory(postgres.ConnectionString, receiver.Port);
+        running = factory;
+        factory.Dns.Map("hooks.test", IPAddress.Loopback);
+        string url = $"http://hooks.test:{receiver.Port}/webhook";
+        (_, _, Guid first) = await SeedDeliveryAsync(factory, url, InitialNow.AddMinutes(-2), ct: ct);
+        (_, _, Guid second) = await SeedDeliveryAsync(factory, url, InitialNow.AddMinutes(-1), ct: ct);
+
+        DeliveryProcessor processor = CreateProcessor(factory, new DeliveryOptions { MaxConcurrency = 1 });
+        Assert.Equal(2, await processor.RunOnceAsync(ct));
+
+        Assert.Single(receiver.Requests);
+        await using AsyncServiceScope scope = factory.Services.CreateAsyncScope();
+        HookBastionDbContext db = scope.ServiceProvider.GetRequiredService<HookBastionDbContext>();
+        Assert.Equal(DeliveryStatus.Succeeded, (await db.Deliveries.SingleAsync(d => d.Id == first, ct)).Status);
+        Assert.Equal(DeliveryStatus.InFlight, (await db.Deliveries.SingleAsync(d => d.Id == second, ct)).Status);
+    }
+
+    [Fact]
     public async Task RunOnce_ExpiredLeaseAtMaxAttempts_DeadLettersWithoutSending()
     {
         CancellationToken ct = TestContext.Current.CancellationToken;
@@ -788,6 +818,50 @@ public sealed class DeliveryProcessorTests(PostgresFixture postgres) : IClassFix
 
             Assert.Equal([1, 2], attemptNos);
         }
+    }
+
+    [Fact]
+    public async Task Spans_PublishAndClaim_EmptyPollsNotRecorded()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        await postgres.ResetAsync();
+        ConcurrentQueue<(string Name, bool Recorded, System.Diagnostics.ActivityTraceId Trace)> spans = new();
+        using System.Diagnostics.ActivityListener listener = new()
+        {
+            ShouldListenTo = source => source.Name is "HookBastion" or "SpanTest",
+            Sample = (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) =>
+                System.Diagnostics.ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = a => spans.Enqueue((a.OperationName, a.Recorded, a.TraceId)),
+        };
+        System.Diagnostics.ActivitySource.AddActivityListener(listener);
+        using System.Diagnostics.ActivitySource source = new("SpanTest");
+
+        await using HookBastionFactory factory = CreateFactory(postgres.ConnectionString);
+        factory.Dns.Map("hooks.test", IPAddress.Parse("10.0.0.5"));
+        DeliveryProcessor processor = CreateProcessor(factory);
+
+        // Other tests run at the same time: only spans of this test's own traces count.
+        async Task<string[]> TraceAsync(Func<Task> work)
+        {
+            using System.Diagnostics.Activity root = source.StartActivity("root")!;
+            await work();
+            return spans.Where(s => s.Trace == root.TraceId).Select(s => $"{s.Name} {s.Recorded}").ToArray();
+        }
+
+        Assert.Equal(["delivery.claim False"], await TraceAsync(() => processor.RunOnceAsync(ct)));
+        await SeedDeliveryAsync(factory, "http://hooks.test/webhook", InitialNow, ct: ct);
+        Assert.Equal(
+            ["delivery.claim True", "webhook.deliver True"],
+            await TraceAsync(() => processor.RunOnceAsync(ct)));
+
+        await using AsyncServiceScope scope = factory.Services.CreateAsyncScope();
+        PublishService publish = scope.ServiceProvider.GetRequiredService<PublishService>();
+        HookBastionDbContext db = scope.ServiceProvider.GetRequiredService<HookBastionDbContext>();
+        Guid keyId = await db.ApiKeys.Select(k => k.Id).SingleAsync(ct);
+        using System.Text.Json.JsonDocument payload = System.Text.Json.JsonDocument.Parse("{}");
+        Assert.Equal(
+            ["message.publish True"],
+            await TraceAsync(() => publish.PublishAsync(keyId, null, "{}"u8.ToArray(), "order.created", payload.RootElement, ct)));
     }
 
     [Fact]

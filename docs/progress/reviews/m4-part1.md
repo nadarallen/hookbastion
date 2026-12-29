@@ -1,4 +1,4 @@
-Verdict: PASS
+First look (before commit cbad96c): passed with one minor finding.
 
 ## Findings
 
@@ -21,3 +21,23 @@ UNVERIFIED (sandbox has no network, no Docker, read-only `.git` and `~/.nuget`):
 - `git diff 32bf81b..HEAD` (gitfile points outside sandbox)
 - `dotnet build -warnaserror`, `dotnet test`, `dotnet format --verify-no-changes`
 - `docker compose up -d --build --wait && bash scripts/demo.sh`
+
+## Second look
+
+Verdict: PASS
+
+Checked: commit cbad96c, then the uncommitted fixes on top of it.
+
+### Closed
+- Redirect codes in the learning guide (`docs/LEARNING.md`, walk-through 1): fixed in cbad96c.
+- README diagram and receiver example (records an ID only after the work succeeds, duplicate gives 204): fixed in cbad96c.
+- `UrlPolicy.Validate` renamed to `UrlPolicy.Check` in the guide: fixed.
+- README example: timestamp must be ASCII digits; the comment now asks for a unique constraint: fixed.
+
+- Walk-through 2 of the guide (soft delete with `Cancelled` deliveries; claim conditions per state): fixed and checked against the code.
+
+Nothing left to fix.
+
+### Checked
+- README example was run at cbad96c (failed work retried, duplicate 204 with one run, stale or changed request 401).
+- Samples, `scripts/demo.sh` and CI are unchanged. The demo was not run here; CI has not run on GitHub.

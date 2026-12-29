@@ -38,14 +38,14 @@ public sealed class DeliveryOptions
     public int BatchSize { get; set; } = 20;
 
     /// <summary>
-    /// Gets or sets the maximum number of concurrent delivery attempts. Defaults to 16.
+    /// Gets or sets the maximum number of concurrent delivery attempts. Defaults to 8.
     /// </summary>
-    public int MaxConcurrency { get; set; } = 16;
+    public int MaxConcurrency { get; set; } = 8;
 
     /// <summary>
-    /// Gets or sets the polling interval when no deliveries are due. Defaults to 500 milliseconds.
+    /// Gets or sets the polling interval when no deliveries are due. Defaults to 1 second.
     /// </summary>
-    public TimeSpan PollInterval { get; set; } = TimeSpan.FromMilliseconds(500);
+    public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(1);
 
     /// <summary>
     /// Converts the backoff-related properties to <see cref="BackoffOptions"/>.
@@ -100,6 +100,15 @@ public sealed class DeliveryOptions
         if (PollInterval <= TimeSpan.Zero)
         {
             throw new InvalidOperationException("Delivery:PollInterval must be positive.");
+        }
+
+        // The last delivery of a batch waits for all the ones before it, and its own attempt must still fit.
+        long rounds = ((long)BatchSize + MaxConcurrency - 1) / MaxConcurrency;
+        if (rounds * AttemptTimeout.TotalSeconds >= Lease.TotalSeconds)
+        {
+            throw new InvalidOperationException(
+                "Delivery:Lease is too short for a full batch: it must exceed Delivery:AttemptTimeout times "
+                + "Delivery:BatchSize divided by Delivery:MaxConcurrency (rounded up).");
         }
     }
 }

@@ -101,7 +101,7 @@ public sealed class WorkerTests(PostgresFixture postgres) : IAsyncLifetime
         sw.Stop();
 
         TestContext.Current.TestOutputHelper?.WriteLine($"PublishToReceipt elapsed: {sw.ElapsedMilliseconds} ms");
-        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), $"Expected < 5s, took {sw.Elapsed}");
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2), $"Expected < 2s, took {sw.Elapsed}");
     }
 
     [Fact]
@@ -166,6 +166,7 @@ public sealed class WorkerTests(PostgresFixture postgres) : IAsyncLifetime
 
         Guid oldCancelledMsgId = Guid.CreateVersion7();
         Guid recentCancelledMsgId = Guid.CreateVersion7();
+        Guid oldDeadMsgId = Guid.CreateVersion7();
         await using (HookBastionDbContext db = postgres.CreateContext())
         {
             db.ApiKeys.Add(new ApiKey
@@ -258,6 +259,21 @@ public sealed class WorkerTests(PostgresFixture postgres) : IAsyncLifetime
                     CompletedAt = recentTime,
                 });
 
+            db.Messages.Add(
+                new Message { Id = oldDeadMsgId, ApiKeyId = apiKeyId, EventType = "order.created", Body = "{}"u8.ToArray(), RequestSha256 = new byte[32], CreatedAt = oldTime });
+            db.Deliveries.Add(
+                new DeliveryEntity
+                {
+                    Id = Guid.CreateVersion7(),
+                    MessageId = oldDeadMsgId,
+                    EndpointId = endpointId,
+                    Status = DeliveryStatus.DeadLettered,
+                    AttemptCount = 8,
+                    NextAttemptAt = oldTime,
+                    CreatedAt = oldTime,
+                    CompletedAt = oldTime,
+                });
+
             await db.SaveChangesAsync(ct);
         }
 
@@ -273,6 +289,7 @@ public sealed class WorkerTests(PostgresFixture postgres) : IAsyncLifetime
         await using (HookBastionDbContext db = postgres.CreateContext())
         {
             Assert.False(await db.Messages.AnyAsync(m => m.Id == oldMsgId, ct));
+            Assert.False(await db.Messages.AnyAsync(m => m.Id == oldDeadMsgId, ct));
             Assert.False(await db.Messages.AnyAsync(m => m.Id == oldCancelledMsgId, ct));
             Assert.True(await db.Messages.AnyAsync(m => m.Id == recentCancelledMsgId, ct));
             Assert.True(await db.Deliveries.AnyAsync(d => d.MessageId == recentCancelledMsgId, ct));

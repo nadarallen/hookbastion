@@ -472,6 +472,32 @@ public sealed class DeliveriesTests(PostgresFixture postgres) : IClassFixture<Po
         }
     }
 
+    [Fact]
+    public async Task Ping_EndpointDeletedConcurrently_404AndNoPendingDelivery()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("hooks.example.com", PublicIp);
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        HttpClient admin = await factory.CreateClientAsync(KeyScope.Admin);
+        Guid epId = await CreateEndpointAsync(admin, "https://hooks.example.com/hook", OrderCreated);
+
+        await using AsyncServiceScope scope = factory.Services.CreateAsyncScope();
+        HookBastionDbContext db = scope.ServiceProvider.GetRequiredService<HookBastionDbContext>();
+        Task<HttpResponseMessage> pingTask;
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        {
+            await db.Database.ExecuteSqlAsync($"UPDATE endpoints SET deleted_at = NOW() WHERE id = {epId}", ct);
+            pingTask = admin.PostAsync($"/api/v1/endpoints/{epId}/test", null, ct);
+            Assert.NotSame(pingTask, await Task.WhenAny(pingTask, Task.Delay(500, ct)));
+            await tx.CommitAsync(ct);
+        }
+
+        await (await pingTask).AssertProblemAsync(HttpStatusCode.NotFound, "not-found");
+        Assert.False(await db.Deliveries.AnyAsync(ct));
+        Assert.False(await db.Messages.AnyAsync(ct));
+    }
+
     private static async Task<Guid> CreateEndpointAsync(HttpClient admin, string url, string[] eventTypes)
     {
         HttpResponseMessage resp = await admin.PostAsJsonAsync(

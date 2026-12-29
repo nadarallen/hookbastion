@@ -105,4 +105,62 @@ public sealed class AdminCommandsTests : IClassFixture<PostgresFixture>
         Assert.Contains("list-test", listing, StringComparison.Ordinal);
         Assert.DoesNotContain(secret, listing, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task KeysRevoke_MarksTheKeyOnce_UnknownKeyFails()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        (int created, string key, _) = await RunAsync(_postgres.ConnectionString, "keys", "create", "--name", "revoke-test", "--scope", "publish");
+        Assert.Equal(0, created);
+        string keyId = key.Trim().Split('_', 3)[1];
+
+        (int revoked, _, _) = await RunAsync(_postgres.ConnectionString, "keys", "revoke", keyId);
+        Assert.Equal(0, revoked);
+        await using (HookBastionDbContext db = _postgres.CreateContext())
+        {
+            Assert.NotNull((await db.ApiKeys.SingleAsync(k => k.KeyId == keyId, ct)).RevokedAt);
+        }
+
+        (int unknown, _, string error) = await RunAsync(_postgres.ConnectionString, "keys", "revoke", "nosuchkey");
+        Assert.NotEqual(0, unknown);
+        Assert.NotEqual(string.Empty, error);
+    }
+
+    [Fact]
+    public async Task Migrate_EmptyDatabase_CreatesTablesAndRunsTwice()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        string name = $"migrate_{Guid.CreateVersion7():N}";
+        await using (HookBastionDbContext server = _postgres.CreateContext())
+        {
+            // The name is made of hex digits above; identifiers cannot be parameters.
+#pragma warning disable EF1002
+            await server.Database.ExecuteSqlRawAsync($"CREATE DATABASE {name}", ct);
+#pragma warning restore EF1002
+        }
+
+        string connection = new Npgsql.NpgsqlConnectionStringBuilder(_postgres.ConnectionString) { Database = name }.ConnectionString;
+        for (int run = 0; run < 2; run++)
+        {
+            (int exitCode, _, string error) = await RunAsync(connection, "migrate");
+            Assert.Equal(0, exitCode);
+            Assert.Equal(string.Empty, error);
+        }
+
+        await using HookBastionDbContext db = _postgres.CreateContext(connection);
+        Assert.Empty(await db.Database.GetPendingMigrationsAsync(ct));
+        Assert.False(await db.Endpoints.AnyAsync(ct));
+    }
+
+    private static async Task<(int ExitCode, string Output, string Error)> RunAsync(string connection, params string[] args)
+    {
+        IConfiguration configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:HookBastion"] = connection })
+            .Build();
+        FakeTimeProvider time = new(new DateTimeOffset(2026, 1, 5, 9, 0, 0, TimeSpan.Zero));
+        using StringWriter output = new();
+        using StringWriter error = new();
+        int exitCode = await AdminCommands.RunAsync(args, configuration, time, output, error);
+        return (exitCode, output.ToString(), error.ToString());
+    }
 }

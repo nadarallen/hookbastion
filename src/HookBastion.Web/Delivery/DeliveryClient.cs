@@ -168,8 +168,7 @@ public sealed class DeliveryClient(
 
                     try
                     {
-                        Uri nextUri = location.IsAbsoluteUri ? location : new Uri(uri, location);
-                        currentUrl = nextUri.AbsoluteUri;
+                        currentUrl = ResolveRedirect(uri, location.OriginalString);
                     }
                     catch (UriFormatException)
                     {
@@ -397,6 +396,22 @@ public sealed class DeliveryClient(
         }
 
         return sanitised[..charLength];
+    }
+
+    /// <summary>
+    /// Keeps the host exactly as the receiver wrote it: <see cref="Uri.AbsoluteUri"/> would turn
+    /// <c>0x5db8d822</c> into a plain address before <see cref="UrlPolicy"/> can refuse it.
+    /// </summary>
+    private static string ResolveRedirect(Uri current, string location)
+    {
+        if (location.StartsWith("//", StringComparison.Ordinal))
+        {
+            return $"{current.Scheme}:{location}";
+        }
+
+        bool hasOwnHost = location.Contains('\\', StringComparison.Ordinal)
+            || (location.Length > 0 && location[0] != '/' && Uri.TryCreate(location, UriKind.Absolute, out _));
+        return hasOwnHost ? location : new Uri(current, location).AbsoluteUri;
     }
 
     private static (string Host, int Port) TryExtractHostPort(string url, string fallbackHost, int fallbackPort)

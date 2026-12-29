@@ -239,12 +239,12 @@ Estimated effort: M0 1.5 days, M1 3 days, M2 3 days, M3 3.5 days, M4 2.5 days 鈮
 - Behaviour: API_CONTRACTS `EndpointStats`; one `GroupBy` query; tests `Stats_CountsPerStatus`, `Stats_UnknownEndpoint_404`. Written by the user by hand; Claude may explain, not write.
 - Acceptance: `A-NET`.
 
-### [ ] M4-06 Final QA gate
+### [x] M4-06 Final QA gate
 - Files: `docs/progress/reviews/final-qa.md` (by Claude's `qa-reviewer`), `docs/progress/TASKS.md`.
 - Behaviour: Antigravity updates TASKS.md Handoff and stops; the reviewer runs `A-DEMO`, checks every requirement ID against the coverage table, and re-tests SEC-001..013.
 - Acceptance: `A-DEMO`; verdict PASS.
 
-**M4 exit gate:** [ ] 6 tasks ticked 路 [ ] final QA PASS 路 [ ] user can explain the SSRF guard and the lease loop using LEARNING.md. **STOP.**
+**M4 exit gate:** [ ] 6 tasks ticked 路 [x] final QA PASS 路 [ ] user can explain the SSRF guard and the lease loop using LEARNING.md. **STOP.**
 
 ---
 

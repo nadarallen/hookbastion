@@ -3,10 +3,10 @@
 _Owner: coordinator. Read this first in every session. Detail goes in linked files; keep this one short._
 
 ## Handoff
-- **Goal right now:** M4-01 to M4-04 are built; M4-05 is the user's, then review and M4-06.
-- **State:** M4-01 to M4-04 built (M4-04 `docs/LEARNING.md` + `README.md` link). M4-05 (`GET /api/v1/endpoints/{id}/stats`) is the user's task, followed by review and M4-06.
-- **Last verified state:** at `810a85a`, 2026-12-29: `dotnet build -warnaserror`, `dotnet format --verify-no-changes`, 243 core tests and 221 web tests (PostgreSQL in Docker) pass. Five protections were switched off one at a time (address check at connect, address check on redirects, lease token, automatic redirects, fresh connections); tests now fail for each. UNVERIFIED: GitHub CI.
-- **Next action:** M4-05 (user), then review and M4-06.
+- **Goal right now:** everything except the user's own task M4-05 is built and reviewed.
+- **State:** M0 to M4 built. The final QA (`docs/progress/reviews/final-qa.md`) ends with PASS, and all its findings are fixed.
+- **Last verified state:** 2026-12-29, the commit that adds the final QA: `dotnet build -warnaserror`, `dotnet format --verify-no-changes`, 243 core tests and 243 web tests (PostgreSQL in Docker), `scripts/demo.sh` against the Compose stack, and the README's steps for running without Compose. UNVERIFIED: GitHub CI, because nothing is pushed.
+- **Next action:** M4-05 (`GET /api/v1/endpoints/{id}/stats`, the user), then a short review of that change. Pushing the branch needs the user's approval.
 - **Follow-ups:** For M3, keep `System.Net.Http.HttpClient` logs from exporting full URLs (SEC-007), and let `attempt_no` go on from the highest number after a replay. A ping to a disabled endpoint is sent; the contract does not say.
 - **Blockers:**
   1. RESOLVED: .NET 10 SDK 10.0.405 installed user-locally in ~/.dotnet (user approved D1, 2026-12-16).
@@ -27,7 +27,7 @@ See `docs/plans/IMPLEMENTATION_PLAN.md` → Open decisions (D1 SDK install, D2 b
 | M1 | Core: SSRF policy, signing, backoff, keys (M1-01..05) | implementation (Antigravity) | per plan | done | t3/hookbastion-m1 |
 | M2 | Persistence, auth, API (M2-01..05) | implementation (Antigravity) | per plan | done | t3/hookbastion-m1 |
 | M3 | Delivery engine and demo receiver (M3-01..04) | implementation (Antigravity) | per plan | done | t3/hookbastion-m1 |
-| M4 | Demo, README, LEARNING.md, final QA (M4-01..06) | implementation; M4-05 user | per plan | in progress | M4-01..04 built; M4-05 user, review & M4-06 next |
+| M4 | Demo, README, LEARNING.md, final QA (M4-01..06) | implementation; M4-05 user | per plan | in progress | t3/hookbastion-m1; only M4-05 (user) is open |
 
 Status values: todo · in progress · review · done · blocked · pending user approval
 

@@ -130,7 +130,8 @@ public sealed class DeliveryProcessor : IDeliveryProcessor
                 return;
             }
 
-            if (_timeProvider.GetUtcNow() >= item.LockedUntil)
+            // The whole attempt must fit into the lease, or another worker could send it again meanwhile.
+            if (_timeProvider.GetUtcNow() + _deliveryOptions.AttemptTimeout >= item.LockedUntil)
             {
                 LogLeaseExpiredBeforeSend(_logger, item.DeliveryId, null);
                 return;
@@ -151,6 +152,7 @@ public sealed class DeliveryProcessor : IDeliveryProcessor
 
     private async Task<List<ClaimedDelivery>> ClaimBatchAsync(CancellationToken ct)
     {
+        using Activity? activity = Telemetry.ActivitySource.StartActivity("delivery.claim");
         using IServiceScope scope = _scopeFactory.CreateScope();
         HookBastionDbContext db = scope.ServiceProvider.GetRequiredService<HookBastionDbContext>();
 
@@ -175,6 +177,12 @@ public sealed class DeliveryProcessor : IDeliveryProcessor
 
         if (claimed.Count == 0)
         {
+            // An idle worker polls all day: empty polls are not exported.
+            if (activity is not null)
+            {
+                activity.ActivityTraceFlags &= ~ActivityTraceFlags.Recorded;
+            }
+
             return [];
         }
 

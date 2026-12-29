@@ -173,6 +173,48 @@ public sealed class EndpointsTests(PostgresFixture postgres) : IClassFixture<Pos
         await AssertEndpointCountAsync(factory, 100);
     }
 
+    [Theory]
+    [InlineData(20, 100, HttpStatusCode.Created)]
+    [InlineData(21, 10, HttpStatusCode.BadRequest)]
+    [InlineData(1, 101, HttpStatusCode.BadRequest)]
+    public async Task Create_EventTypeLimits(int count, int length, HttpStatusCode expected)
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        factory.Dns.Map("hooks.example.com", PublicIp);
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+        string[] eventTypes = Enumerable.Range(0, count)
+            .Select(i => $"t{i}.".PadRight(length, 'a'))
+            .ToArray();
+
+        HttpResponseMessage resp = await client.PostAsJsonAsync(
+            "/api/v1/endpoints",
+            new { url = "https://hooks.example.com/hook", eventTypes },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(expected, resp.StatusCode);
+        await AssertEndpointCountAsync(factory, expected == HttpStatusCode.Created ? 1 : 0);
+    }
+
+    [Fact]
+    public async Task List_DefaultLimit_Is120PerMinute()
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(
+            postgres.ConnectionString,
+            new Dictionary<string, string> { ["RateLimits:AdminPerMinute"] = string.Empty });
+        HttpClient client = await factory.CreateClientAsync(KeyScope.Admin);
+
+        int allowed = 0;
+        while (allowed < 130
+            && (await client.GetAsync("/api/v1/endpoints", TestContext.Current.CancellationToken)).StatusCode == HttpStatusCode.OK)
+        {
+            allowed++;
+        }
+
+        Assert.Equal(120, allowed);
+    }
+
     [Fact]
     public async Task Create_BadEventType_400()
     {

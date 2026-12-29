@@ -4,6 +4,19 @@ SSRF-safe, signed, retrying webhook delivery service on ASP.NET Core 10 and Post
 
 It accepts events over HTTP, stores them in a PostgreSQL transactional outbox, and delivers them to subscriber endpoints with Standard Webhooks v1 signatures, exponential backoff, and connect-time IP pinning.
 
+## Features
+
+- **Endpoints**: register, list, change, disable and delete up to 100 subscriber URLs, each with its own signing secret (shown once) and event types (`*` for all).
+- **Publishing**: one call stores the event and one delivery per subscriber in a single transaction. An `Idempotency-Key` makes retries safe.
+- **Delivery**: Standard Webhooks signatures, retries with exponential backoff and jitter, `Retry-After`, leases for several workers, dead-lettering and replay.
+- **SSRF protection**: URL rules, blocked address ranges, pinning at connect time and checked redirects. See [SSRF design](#ssrf-design).
+- **Test events**: `POST /api/v1/endpoints/{id}/test` sends a `hookbastion.ping` to one endpoint.
+- **Delivery history**: every attempt with status, duration, resolved address and a sanitised response snippet.
+- **Access**: API keys stored as hashes, scopes `publish` and `admin`, rate limits per key.
+- **Operations**: `/health/live`, `/health/ready`, OpenAPI at `/openapi/v1.json`, optional OpenTelemetry traces and metrics, clean-up of finished deliveries after 7 days.
+
+There is no web UI: management is by HTTP API and command line.
+
 ## Architecture
 
 One ASP.NET Core process hosts the admin/publish API and a `BackgroundService` delivery worker. PostgreSQL is both the store and the queue. Several instances can run at once; row leases with `FOR UPDATE SKIP LOCKED` keep them from delivering the same attempt together.
@@ -22,7 +35,7 @@ One ASP.NET Core process hosts the admin/publish API and a `BackgroundService` d
 
 ## Quickstart
 
-Requirements: Docker and Docker Compose (or .NET SDK 10.0.405+ for local builds).
+Requirements: Docker with Docker Compose; `bash`, `curl` and `jq` for the demo script. For work on the code: .NET SDK 10.0.405+.
 
 1. Clone the repository and create `.env`:
 
@@ -53,11 +66,32 @@ Requirements: Docker and Docker Compose (or .NET SDK 10.0.405+ for local builds)
 ```sh
 dotnet restore && dotnet tool restore
 dotnet build -warnaserror
-dotnet test
-dotnet run --project src/HookBastion.Web
+dotnet test                                     # needs Docker: the tests start PostgreSQL 17 in a container
+dotnet test tests/HookBastion.Core.Tests        # unit tests only, no Docker
 ```
 
-Running outside `Development` requires `ConnectionStrings__HookBastion` and `DataProtection__KeysPath`.
+To run the service without Compose, give it a PostgreSQL 17 database and a folder for its keys:
+
+```sh
+export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+docker run -d --name hookbastion-dev-db -p 127.0.0.1:5433:5432 \
+  -e POSTGRES_USER=hookbastion -e POSTGRES_DB=hookbastion -e POSTGRES_PASSWORD postgres:17-alpine
+export ConnectionStrings__HookBastion="Host=127.0.0.1;Port=5433;Database=hookbastion;Username=hookbastion;Password=$POSTGRES_PASSWORD"
+export DataProtection__KeysPath="$HOME/.local/share/hookbastion/keys"
+dotnet run --project src/HookBastion.Web -- migrate
+dotnet run --project src/HookBastion.Web -- keys create --name dev --scope publish,admin
+dotnet run --project src/HookBastion.Web -- --urls http://127.0.0.1:8081
+```
+
+Remove the database afterwards with `docker rm -f hookbastion-dev-db`.
+
+### Tests
+
+`dotnet test` runs unit tests (address ranges, URL rules, signatures, backoff) and integration tests against a real PostgreSQL and real local HTTP receivers. No test uses the internet. The full gate is:
+
+```sh
+dotnet build -warnaserror && dotnet test && dotnet format --verify-no-changes
+```
 
 ### Admin CLI
 
@@ -94,6 +128,25 @@ Jaeger UI is available at `http://127.0.0.1:16686`. The trace below shows a sing
 
 ![Jaeger trace timeline showing a single webhook.deliver span with target host and port, attempt, outcome, and status code attributes](docs/screenshots/trace.png)
 
+## Registering an endpoint
+
+Create a key with both scopes. It is printed once:
+
+```sh
+HOOKBASTION_KEY="$(docker compose run --rm -T app keys create --name my-producer --scope publish,admin)"
+```
+
+Register the subscriber (use a URL you own):
+
+```sh
+curl -fsS -X POST http://127.0.0.1:8081/api/v1/endpoints \
+  -H "Authorization: Bearer $HOOKBASTION_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"url":"https://hooks.example.com/orders","eventTypes":["order.created"]}'
+```
+
+The answer holds the endpoint's `id` and its `secret` (`whsec_…`). The secret is shown only here: store it at the receiver. Then send a test event with `POST /api/v1/endpoints/<id>/test` and look at the result under `GET /api/v1/deliveries?endpointId=<id>`. All routes are in [docs/API_CONTRACTS.md](docs/API_CONTRACTS.md).
+
 ## Publishing and verifying webhooks
 
 Publish an event using a `publish`-scoped API key:
@@ -126,7 +179,7 @@ def verify_webhook(secret: str, headers: dict[str, str], raw_body: bytes) -> boo
     msg_id = norm.get("webhook-id", "")
     ts_str = norm.get("webhook-timestamp", "")
     sig_header = norm.get("webhook-signature", "")
-    if not msg_id or not ts_str or not sig_header or "." in msg_id or not ts_str.isdigit():
+    if not msg_id or not ts_str or not sig_header or "." in msg_id or not (ts_str.isascii() and ts_str.isdigit()):
         return False
 
     timestamp = int(ts_str)
@@ -161,7 +214,8 @@ def handle_webhook(secret: str, headers: dict[str, str], raw_body: bytes) -> int
         return 204
 
     process_event(raw_body)
-    # In a real service, record msg_id in the same database transaction as the work.
+    # In a real service, insert msg_id under a unique constraint in the same transaction as the work,
+    # so that two copies arriving together cannot both run it.
     seen_ids.add(msg_id)
     return 204
 ```
@@ -210,6 +264,29 @@ Retryable failures (`5xx`, `408`, `429`, timeouts, network errors) are reschedul
 
 Non-retryable failures (such as `400` or SSRF blocks) dead-letter immediately. Dead-lettered deliveries can be replayed via `POST /api/v1/deliveries/{id}/replay`.
 
+## Configuration
+
+Settings come from environment variables (or `dotnet user-secrets` in development).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ConnectionStrings__HookBastion` | required | PostgreSQL connection string |
+| `DataProtection__KeysPath` | required outside `Development` | Folder of the key ring that encrypts signing secrets; shared by all instances |
+| `Delivery__Base`, `Delivery__Cap` | `00:00:10`, `01:00:00` | First and longest retry delay |
+| `Delivery__MaxAttempts` | `8` | Attempts before dead-lettering |
+| `Delivery__AttemptTimeout` | `00:00:10` | Time limit of one attempt, redirects included |
+| `Delivery__Lease` | `00:01:00` | How long a worker owns a claimed delivery; must be long enough for a full batch |
+| `Delivery__BatchSize`, `Delivery__MaxConcurrency` | `20`, `8` | Deliveries per claim, and sent at the same time |
+| `Delivery__PollInterval` | `00:00:01` | Pause when nothing is due |
+| `Worker__Enabled` | `true` | `false` runs the API without the worker |
+| `Retention__Days` | `7` | Age at which finished deliveries and their messages are deleted |
+| `RateLimits__PublishPerMinute`, `RateLimits__AdminPerMinute` | `600`, `120` | Requests per key |
+| `RateLimits__AuthFailuresPerMinute` | `20` | Failed sign-ins per client address |
+| `Ssrf__AllowedPorts__0` … | `80, 443, 8080, 8443` | Ports a webhook may use |
+| `Ssrf__MaxRedirects` | `3` | Redirects followed per attempt |
+| `Ssrf__AllowHttp`, `Ssrf__AllowedCidrs__0` … | `false`, empty | **Tests and the demo only**: plain HTTP and private ranges |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | empty | Where traces and metrics go; nothing is exported without it |
+
 ## Why not Svix or Hookdeck?
 
 Svix and Hookdeck do far more: hosted control planes, customer-facing portals, payload transformations, and multi-region routing. HookBastion is a small, self-hosted .NET and PostgreSQL service focused on SSRF-safe delivery, transactional outbox leases, and Standard Webhooks signing.
@@ -234,6 +311,7 @@ The publishing integration inside sarifdesk itself is optional and not built yet
 HookBastion is **not production-hardened**:
 
 - **Key ring at rest**: endpoint signing secrets are encrypted with ASP.NET Core Data Protection (`DataProtection__KeysPath`). All instances sharing a database must share this folder; there is no KMS/HSM envelope encryption.
+- **One address, one sign-in limit**: 20 failed requests in a minute block their client address for the rest of that minute, valid keys included. Behind a reverse proxy or NAT all callers share one address, so raise `RateLimits__AuthFailuresPerMinute` there and limit failures at the proxy.
 - **Single-region**: relies on a single PostgreSQL primary for the transactional outbox.
 - **No dashboard**: management is via the HTTP API and CLI only.
 

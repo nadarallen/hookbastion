@@ -341,6 +341,22 @@ public sealed class PublishTests(PostgresFixture postgres) : IClassFixture<Postg
         Assert.Equal(expected, Encoding.UTF8.GetString(stored.Body));
     }
 
+    [Theory]
+    [InlineData(100, HttpStatusCode.Accepted)]
+    [InlineData(101, HttpStatusCode.BadRequest)]
+    public async Task Publish_EventTypeLength_Limit100(int length, HttpStatusCode expected)
+    {
+        await postgres.ResetAsync();
+        await using HookBastionFactory factory = new(postgres.ConnectionString);
+        HttpClient publisher = await factory.CreateClientAsync(KeyScope.Publish);
+
+        using HttpRequestMessage req = CreatePublishRequest(
+            $$$"""{"eventType":"{{{new string('a', length)}}}","payload":{}}""");
+        HttpResponseMessage resp = await publisher.SendAsync(req, TestContext.Current.CancellationToken);
+
+        Assert.Equal(expected, resp.StatusCode);
+    }
+
     [Fact]
     public async Task Publish_HookBastionPrefixEventType_400()
     {

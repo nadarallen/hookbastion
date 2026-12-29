@@ -8,6 +8,9 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using OpenTelemetry;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Trace;
 using Xunit;
 
 namespace HookBastion.Web.Tests.Host;
@@ -234,6 +237,20 @@ public sealed class HostBaselineTests : IClassFixture<WebApplicationFactory<Prog
 
         Assert.False(httpSource.HasListeners());
         Assert.True(Telemetry.ActivitySource.HasListeners());
+    }
+
+    [Fact]
+    public void Telemetry_ReportsTheServiceName()
+    {
+        BaseProvider[] providers =
+        [
+            _factory.Services.GetRequiredService<TracerProvider>(),
+            _factory.Services.GetRequiredService<MeterProvider>(),
+        ];
+
+        Assert.All(providers, provider => Assert.Contains(
+            new KeyValuePair<string, object>("service.name", "HookBastion"),
+            provider.GetResource().Attributes));
     }
 
     [Fact]

@@ -90,9 +90,9 @@ To inspect traces in Jaeger, start the optional `observability` profile with `OT
 docker compose --profile observability up -d --build --wait
 ```
 
-Jaeger UI is available at `http://127.0.0.1:16686`.
+Jaeger UI is available at `http://127.0.0.1:16686`. The trace below shows a single `webhook.deliver` span with only safe attributes (`server.address`, `server.port`, `hookbastion.attempt`, `hookbastion.outcome`, and `http.response.status_code`); URL paths, request bodies, and secrets are omitted on purpose (SEC-007).
 
-![Jaeger trace timeline for a HookBastion API request](docs/screenshots/trace.png)
+![Jaeger trace timeline showing a single webhook.deliver span with target host and port, attempt, outcome, and status code attributes](docs/screenshots/trace.png)
 
 ## Publishing and verifying webhooks
 
